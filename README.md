@@ -17,19 +17,15 @@ The Ultimate Todoist Sync plugin automatically creates tasks in Todoist and sync
 | Feature                  | Obsidian → Todoist | Todoist → Obsidian |
 |--------------------------|--------------------|--------------------|
 | Add task                 | ✅                | 🔜                |
-| Delete task              | ✅                | 🔜                |
-| Modify task content      | ✅                | ✅                |
+| Delete task              | ✅                | line is kept, sync stops |
+| Modify task content      | ✅                | ✅ (optional)     |
 | Modify task due date     | ✅                | ✅                |
-| Modify task labels/tags  | ✅                | ✅                |
+| Modify task labels/tags  | ✅                | ✅ (optional)     |
 | Mark task as completed   | ✅                | ✅                |
 | Mark task as uncompleted | ✅                | ✅                |
-| Modify priority          | ✅                | ✅                |
-| Task notes/comments      | 🔜                | ✅                |
-| Modify task description  | 🔜                | 🔜                |
-| Modify project           | 🔜                | 🔜                |
-| Modify section           | 🔜                | 🔜                |
-| Add reminder             | 🔜                | 🔜                |
-| Move tasks between files | 🔜                | 🔜                |
+| Modify priority          | ✅                | ✅ (optional)     |
+| Task notes/comments      | 🔜                | ✅ (optional)     |
+| Move tasks between files | ✅                | –                 |
 
 
 ## Installation
@@ -74,40 +70,36 @@ If you would rather install the plugin manually, you can do the following:
 2. **Default project**
    New tasks will be added to the default project, and you can change the default project in the settings or use a project tag to specify a particular project.
 
-3. **Sync direction controls**
-   - Obsidian → Todoist (default: on)
-   - Todoist → Obsidian (default: off)
+3. **Obsidian → Todoist** (default: on)
+   - *Everything* (default): edits to text, due date, priority and labels are sent,
+     and removing a line deletes its task.
+   - *New tasks and completion only*: Todoist owns the rest. Removing a line
+     unlinks the task rather than deleting it.
 
-   Each direction can be independently enabled or disabled.
+4. **Todoist → Obsidian** (default: on)
+   - *Completion and due date only* (default): nothing else on the line is touched.
+   - *Everything*: also text, priority, labels, and comments as sub-items.
 
-4. **Forward sync scope** (Obsidian → Todoist)
-   - *Everything* (default): the vault line is kept as the source of truth — edits
-     to text, due date, priority and labels are pushed, and removing the line
-     deletes the task in Todoist.
-   - *Create and complete only*: new tasks and completion are sent, and nothing
-     else. Removing a line unlinks the task rather than deleting it.
-
-   Pick the second if you capture tasks in Obsidian and then work on them in
-   Todoist. Under *Everything*, a vault line that has drifted from the task — a
-   reworded title, a date changed in Todoist — is pushed back over the Todoist
-   version on the next sync.
-
-5. **Reverse sync scope** (Todoist → Obsidian)
-   - *Completion and due date* (default): a task ticked off or re-dated in Todoist
-     is updated in your vault. Nothing else on the line is touched.
-   - *Everything*: also applies content, priority and labels, and appends Todoist
-     comments as sub-items. These rewrite the task line — tag order and spacing are
-     normalised — and can overwrite text you edited in Obsidian.
-
-   Fields outside the chosen scope are owned by Obsidian: changing one of them in
-   Todoist is overwritten on the next push, since the vault's value reads as the
-   newer edit. This is why completion and due date are always pulled.
+5. **If both sides changed**
+   *Todoist wins* (default) or *Obsidian wins*. Only what you actually edited is
+   ever sent, so a line that merely looks different from its task is not pushed
+   over it.
 
 6. **Full vault sync**
    By enabling this option, the plugin will automatically add `#todoist` to all tasks in your vault.
 
 7. **Excluded folders**
-   Select folders to exclude from Full Vault Sync. Template folders, hidden folders, and plugin storage are excluded automatically.
+   Notes in these folders are not synced. Template folders, hidden folders, and plugin storage are excluded automatically.
+
+
+## How it syncs
+
+The plugin remembers what each task looked like on both sides at the last sync, and
+compares. It syncs on a timer, and about two seconds after you stop typing.
+
+- A task that is completed in Todoist is ticked in the note.
+- A task that is deleted in Todoist leaves its line as it is, and is no longer synced.
+- A line that you move to another note, or that comes back after being cut, keeps its task.
 
 
 ## Usage
@@ -180,37 +172,37 @@ bundles the modules under test to `tests/.build/` first (they are TypeScript, an
 the tests import the compiled output), so run `npm test` rather than `node --test`
 on its own after changing source — or the tests will run against a stale bundle.
 
-The unit tests cover the pure decision logic that is expensive to get wrong and awkward to
-verify by hand in Obsidian:
+The unit tests cover the logic that needs no Obsidian: reading and changing task lines
+(`src/data/`), deciding which side wins (`src/sync/merge.ts`), writing into an open
+editor, reading older settings, and keeping the API token out of backups.
 
-| Module | What is covered |
+The integration tests run the whole bundled plugin against an in-memory vault, a
+simulated editor and a fake Todoist (`tests/integration/support/`), so no account,
+network or Obsidian install is needed:
+
+| File | What is covered |
 | --- | --- |
-| `src/vault/editorContentDiff.ts` | The line-range edit used to write into an open editor. A wrong range corrupts the user's note, so this is checked against a fake editor that rejects out-of-range positions, over hand-written cases plus 20k randomised document pairs. |
-| `src/sync/vanishedTaskAction.ts` | What to do about a task missing from the Sync API response — completed in Todoist, deleted, or not yet synced. Getting it wrong either disables a live task or keeps pushing to a deleted one. |
-| `src/data/untrustedText.ts` | Making Todoist text safe to write into a note, where other plugins may execute it. Anyone in a shared project can edit that text. |
-| `src/storage/redactCredentials.ts` | Keeping the API token out of backups, which sit in an ordinary vault folder. |
+| `startup.test.mjs` | Loading, upgrading, and what an idle sync costs |
+| `sync.test.mjs` | Changes on either side or both, moved and removed lines, failures |
+| `editing.test.mjs` | Typing, moving the cursor, checkboxes, cut and paste, with autosave |
+| `security.test.mjs` | The API token, and untrusted text from Todoist |
 
-The integration tests run the whole bundled plugin against an in-memory vault and a
-fake Todoist (`tests/integration/support/`), so no account, network or Obsidian
-install is needed. They cover startup, what an idle sync costs, and the workflows
-that have broken before. When fixing a sync bug, reproduce it there first.
-
-They do not cover the open editor (typing, clicking a checkbox) or the settings and
-modal UI; check those by hand in a real vault (see Manual Install below).
+When fixing a sync bug, reproduce it there first. The settings and modals are not
+covered; check those by hand in a real vault (see Manual Install below).
 
 ### Project Structure
 
 ```
-main.ts              # Plugin entry point
+main.ts              # Plugin entry point: startup, events, commands
 src/
-├── api/             # Todoist REST & Sync API clients
-├── data/            # Cache, task parser, database checker
-├── sync/            # Sync engines (toTodoist, toObsidian, scheduler)
-├── vault/           # Obsidian vault file operations
-├── storage/         # Persistent storage, backup, logs
-├── settings/        # Settings UI and migration
-├── plugin/          # Event handlers and lifecycle
-└── ui/              # Modals (task manager, project picker)
+├── sync/engine.ts   # The sync: one pass over the vault at a time
+├── sync/merge.ts    # Which way a difference is resolved
+├── api/todoist.ts   # Todoist API v1 client
+├── data/            # Reading and changing task lines
+├── vault/           # Reading and writing notes, through the editor if open
+├── settings/        # data.json and the settings tab
+├── storage/         # Backups and log
+└── ui/              # Modals
 tests/               # Unit and integration tests (see Tests above)
 ```
 

@@ -1,331 +1,181 @@
-import { MarkdownView, Notice, Plugin, Editor } from 'obsidian';
+import { type Editor, MarkdownView, Notice, Plugin, TFile } from 'obsidian';
 
-import { UltimateTodoistSyncSettings, DEFAULT_SETTINGS, UltimateTodoistSyncSettingTab } from './src/settings/settings';
-import { TodoistRestAPI } from './src/api/restApi';
-import { TodoistSyncAPI } from './src/api/syncApi';
-import { TaskParser } from './src/data/taskParser';
-import { CacheOperation } from './src/data/cache';
-import { FileOperation } from './src/vault/fileOperation';
-import { LogOperation } from './src/storage/log';
-import { BackupOperation } from './src/storage/backup';
-import { ObsidianToTodoistSync } from './src/sync/toTodoist';
-import { TodoistToObsidianSync } from './src/sync/toObsidian';
-import { DatabaseChecker } from './src/data/databaseChecker';
-import { DeviceManager } from './src/utils/deviceManager';
-import { StoragePathManager } from './src/storage/pathManager';
-import { SafeSettings, SettingsBackup } from './src/settings/safeSettings';
+import { TodoistClient } from './src/api/todoist';
+import type { PluginSettings } from './src/settings/schema';
+import { SettingsStore } from './src/settings/store';
+import { TodoistSyncSettingTab } from './src/settings/tab';
+import { Backups } from './src/storage/backups';
+import { Log } from './src/storage/log';
+import { SyncEngine, type SyncHost } from './src/sync/engine';
+import { DefaultProjectModal } from './src/ui/modals';
+import { getDeviceId } from './src/utils/deviceId';
+import { Notes } from './src/vault/notes';
 
-import { SyncLockManager } from './src/sync/syncLock';
-import { SyncScheduler } from './src/sync/scheduler';
-import { EventHandlers } from './src/plugin/eventHandlers';
-import { SetDefalutProjectInTheFilepathModal, TaskManagerModal } from './src/ui/modals';
-
-export default class UltimateTodoistSyncForObsidian extends Plugin {
-	settings: UltimateTodoistSyncSettings;
-	todoistRestAPI: TodoistRestAPI | undefined;
-	todoistSyncAPI: TodoistSyncAPI | undefined;
-	taskParser: TaskParser | undefined;
-	cacheOperation: CacheOperation | undefined;
-	fileOperation: FileOperation | undefined;
-	obsidianToTodoist: ObsidianToTodoistSync | undefined;
-	todoistToObsidian: TodoistToObsidianSync | undefined;
-	logOperation: LogOperation | undefined;
-	backupOperation: BackupOperation | undefined;
-	databaseChecker: DatabaseChecker | undefined;
-	deviceManager: DeviceManager | undefined;
-	storagePathManager: StoragePathManager | undefined;
-	settingsBackup: SettingsBackup | undefined;
-	safeSettings: SafeSettings | undefined;
-	lastLines: Map<string, number>;
-	statusBar: ReturnType<Plugin['addStatusBarItem']>;
-	saveLock: boolean;
-	isProcessingModify: boolean;
-	isSyncingFromTodoist: boolean;
-	cachedDeviceId: string;
-	loadSucceeded: boolean;
-
-	syncLockManager: SyncLockManager;
-
-	scheduler: SyncScheduler;
-	private eventHandlers: EventHandlers;
-	private lastApiNoticeTime = 0;
-	private syncIntervalId: number | null = null;
-
-	debugLog(...args: unknown[]): void {
-		if (this.settings?.debugMode) {
-			console.log('[TodoistSync]', ...args);
-		}
-	}
-
+export default class UltimateTodoistSync extends Plugin implements SyncHost {
+	store: SettingsStore;
+	backups: Backups;
+	log: Log;
+	notes: Notes;
+	todoist: TodoistClient;
+	sync: SyncEngine;
+	deviceId = '';
 	/** Settles once deferred startup, including the first sync, has finished. */
 	startupComplete: Promise<void> = Promise.resolve();
+
+	private statusBar: HTMLElement;
+	private interval: number | undefined;
+	private canSave = false;
+	private started = false;
 	private unloaded = false;
 
-	async onload() {
-		this.loadSucceeded = false;
-		this.saveLock = false;
-		this.isSyncingFromTodoist = false;
-		this.cachedDeviceId = '';
-		this.syncLockManager = new SyncLockManager(this);
-		this.safeSettings = new SafeSettings(this);
+	get settings(): PluginSettings {
+		return this.store.current;
+	}
 
-		const isSettingsLoaded = await this.safeSettings.load();
-		this.loadSucceeded = isSettingsLoaded;
-		if (!isSettingsLoaded) {
-			new Notice('Settings failed to load. Please reload the ultimate todoist sync plugin.');
+	async onload(): Promise<void> {
+		const { adapter, configDir } = this.app.vault;
+		const pluginDir = this.manifest.dir ?? `${configDir}/plugins/${this.manifest.id}`;
+		this.backups = new Backups(adapter, () => this.settings);
+		this.store = new SettingsStore(adapter, `${pluginDir}/data.json`, this.backups);
+		const result = await this.store.load();
+		if (result === 'failed') {
+			new Notice('Todoist Sync: the settings are damaged and there is no backup to restore. Sync is off; data.json was left as it is.', 0);
 			return;
 		}
+		if (result === 'recovered') new Notice('Todoist Sync: the settings were damaged, and have been restored from a backup.');
+		this.canSave = true;
 
+		this.log = new Log(adapter, () => this.settings);
+		this.notes = new Notes(this.app, (path, text) => this.backups.note(path, text));
+		this.todoist = new TodoistClient(this.settings.todoistAPIToken);
+		this.sync = new SyncEngine(this);
+		this.deviceId = await getDeviceId(adapter, pluginDir);
 		this.statusBar = this.addStatusBarItem();
-		this.addSettingTab(new UltimateTodoistSyncSettingTab(this.app, this));
+		this.addSettingTab(new TodoistSyncSettingTab(this.app, this));
 
-		// No API token → not configured yet (fresh install or data.json not synced)
-		// Don't generate deviceId, don't initialize anything — just show settings tab
 		if (!this.settings.todoistAPIToken) {
-			new Notice('Please enter your Todoist API.');
+			new Notice('Todoist Sync: please enter your API token in the settings.');
 			return;
 		}
-
-		// API token exists → data.json is present → safe to read/generate device-id
-		const earlyDeviceManager = new DeviceManager(this.app, this);
-		this.cachedDeviceId = await earlyDeviceManager.getDeviceId();
-
-		// Non-primary device: only keep settings tab + status bar, skip everything else
-		if (this.settings.primaryDeviceId !== '' && this.settings.primaryDeviceId !== this.cachedDeviceId) {
-			this.statusBar.setText('\ud83d\udcf1 Secondary');
-			new Notice('Todoist Sync: Secondary device \u2014 sync disabled. Use settings to claim as primary.');
-			return;
-		}
-
-		// Primary device (or unclaimed). Everything past this point touches the
-		// network or the vault, so it waits until Obsidian has finished starting:
-		// Obsidian awaits onload(), and reports a plugin that does work in it as slow.
+		// Obsidian waits for onload(), so the network and the vault have to wait for it.
 		this.app.workspace.onLayoutReady(() => {
-			this.startupComplete = this.start().catch((error) => {
-				console.error('[Plugin] Startup failed:', error);
-			});
+			this.startupComplete = this.start().catch((error) => console.error('[Todoist Sync] Startup failed:', error));
 		});
 	}
 
-	private async start(): Promise<void> {
-		await this.initializePlugin();
-		await this.startSyncing();
+	async onunload(): Promise<void> {
+		this.unloaded = true;
+		this.sync?.stop();
+		await this.log?.flush();
+		await this.saveSettings();
+	}
 
-		const cleaned = await this.settingsBackup?.removeCredentialsFromBackups() ?? 0;
+	/** Connect with the token in the settings. Throws if Todoist does not accept it. */
+	async connect(): Promise<void> {
+		const todoist = new TodoistClient(this.settings.todoistAPIToken);
+		await todoist.refresh();
+		this.todoist = todoist;
+		if (this.started) void this.sync.run();
+		else this.startupComplete = this.start();
+	}
+
+	private async start(): Promise<void> {
+		if (this.unloaded) return;
+		// The first device to be set up is the one that syncs.
+		if (!this.settings.primaryDeviceId) this.updateSettings({ primaryDeviceId: this.deviceId });
+		if (!this.isPrimaryDevice()) {
+			this.statusBar.setText('📱 Secondary');
+			return;
+		}
+		this.started = true;
+		this.registerEvents();
+		this.restartTimer();
+		await this.log.load();
+
+		if (!this.settings.initialized) await this.backUpTodoist();
+		await this.sync.run();
+		this.showDefaultProject();
+
+		const cleaned = await this.backups.removeCredentials();
 		if (cleaned > 0) {
 			new Notice(`Removed your Todoist API token from ${cleaned} old backup file(s). If this vault is shared or in Git, issue a new token in Todoist.`, 0);
 		}
 	}
 
-	/** Hook up events, commands and the timer, then run the first sync. */
-	private async startSyncing(): Promise<void> {
-		if (this.unloaded) return;
-
-		this.lastLines = new Map();
-		this.scheduler = new SyncScheduler(this);
-		this.eventHandlers = new EventHandlers(this);
-		this.eventHandlers.register();
-
-		this.restartSyncSchedulerInterval();
-
-		this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
-			this.setStatusBarText();
+	private registerEvents(): void {
+		const { workspace, vault } = this.app;
+		this.registerEvent(workspace.on('editor-change', (_editor, { file }) => {
+			if (file) this.sync.noteEdited(file.path);
 		}));
-
+		this.registerDomEvent(document, 'keyup', () => this.sync.cursorMoved());
+		this.registerDomEvent(document, 'click', () => this.sync.cursorMoved());
+		this.registerEvent(vault.on('modify', (file) => {
+			if (file instanceof TFile && file.extension === 'md') this.sync.noteChanged(file.path);
+		}));
+		this.registerEvent(vault.on('rename', (file, oldPath) => {
+			const { [oldPath]: metadata, ...fileMetadata } = this.settings.fileMetadata;
+			if (metadata) this.updateSettings({ fileMetadata: { ...fileMetadata, [file.path]: metadata } });
+		}));
+		this.registerEvent(workspace.on('active-leaf-change', () => this.showDefaultProject()));
+		this.addCommand({ id: 'sync-now', name: 'Sync now', callback: () => void this.sync.run() });
 		this.addCommand({
 			id: 'set-default-project-for-todoist-task-in-the-current-file',
 			name: 'Set default project for todoist task in the current file',
-			editorCallback: (editor: Editor, view: MarkdownView) => {
-				if (!view) return;
-				const filepath = view.file.path;
-				new SetDefalutProjectInTheFilepathModal(this.app, this, filepath);
-			}
+			editorCallback: (_editor: Editor, { file }) => {
+				if (file) new DefaultProjectModal(this.app, this, file.path).open();
+			},
 		});
-
-		this.addCommand({
-			id: 'open-task-manager',
-			name: 'Open Task Manager',
-			callback: () => {
-				new TaskManagerModal(this.app, this).open();
-			}
-		});
-
-		await this.scheduler.run();
 	}
 
-	async onunload() {
-		this.unloaded = true;
-		this.debugLog('Ultimate Todoist Sync for Obsidian is unloaded!');
+	restartTimer(): void {
+		if (!this.started) return;
+		window.clearInterval(this.interval);
+		this.interval = window.setInterval(() => void this.sync.run(), this.settings.automaticSynchronizationInterval * 1000);
+		this.registerInterval(this.interval);
+	}
+
+	async backUpTodoist(): Promise<void> {
 		try {
-			await this.logOperation?.flushToFile();
+			const path = await this.backups.todoist(await this.todoist.exportAll());
+			this.updateSettings({ initialized: true });
+			new Notice(`Todoist data backed up to ${path}`);
 		} catch (error) {
-			console.error('An error occurred in flushToFile:', error);
-		}
-		if (this.loadSucceeded) {
-			await this.saveSettings();
-		} else {
-			console.warn('[Plugin] Skipping saveSettings on unload — load did not succeed');
+			new Notice(`Could not back up Todoist: ${(error as Error).message}`);
 		}
 	}
 
-	async loadSettings(): Promise<boolean> {
-		return this.safeSettings!.load();
+	updateSettings(changes: Partial<PluginSettings>): void {
+		this.store.update(changes);
 	}
 
 	async saveSettings(): Promise<boolean> {
-		return this.safeSettings!.save();
-	}
-
-	restartSyncSchedulerInterval(): void {
-		if (!this.scheduler) return;
-
-		if (this.syncIntervalId !== null) {
-			window.clearInterval(this.syncIntervalId);
-		}
-
-		const scheduler = this.scheduler;
-		this.syncIntervalId = window.setInterval(async () => await scheduler.run(), this.settings.automaticSynchronizationInterval * 1000);
-		this.registerInterval(this.syncIntervalId);
-	}
-
-	async modifyTodoistAPI(api: string): Promise<boolean> {
-		const connected = await this.initializePlugin() === true;
-		// Connecting for the first time: onload stopped early for lack of a token.
-		if (connected && !this.scheduler && this.isPrimaryDevice()) {
-			this.startupComplete = this.startSyncing();
-		}
-		return connected;
-	}
-
-	async initializePlugin() {
-		this.todoistRestAPI = new TodoistRestAPI(this.app, this);
-		this.logOperation = new LogOperation(this.app, this);
-		this.cacheOperation = new CacheOperation(this.app, this);
-		const isProjectsSaved = await this.cacheOperation.saveProjectsToCache();
-
-		if (!isProjectsSaved) {
-			this.todoistRestAPI = undefined;
-			this.todoistSyncAPI = undefined;
-			this.taskParser = undefined;
-			this.cacheOperation = undefined;
-			this.fileOperation = undefined;
-			this.obsidianToTodoist = undefined;
-			this.todoistToObsidian = undefined;
-			this.logOperation = undefined;
-			this.backupOperation = undefined;
-			await this.safeSettings?.update({ initialized: false, apiInitialized: false }, true);
-			new Notice(`Ultimate Todoist Sync plugin initialization failed, please check the todoist api`);
-			return;
-		}
-
-		if (!this.settings.initialized) {
-			try {
-				await this.initializeModuleClass();
-				await this.todoistToObsidian!.backupTodoistAllResources();
-			} catch (error) {
-				this.debugLog(`error creating user data folder: ${error}`);
-				await this.safeSettings?.update({ initialized: false, apiInitialized: false }, true);
-				new Notice(`error creating user data folder`);
-				return;
-			}
-			await this.safeSettings?.update({ initialized: true }, true);
-			new Notice(`Ultimate Todoist Sync initialization successful. Todoist data has been backed up.`);
-		} else {
-			await this.initializeModuleClass();
-		}
-
-		await this.safeSettings?.update({ apiInitialized: true });
-		this.syncLockManager.release();
-
-		// Auto-claim primary device if no primary is set yet
-		if (this.settings.primaryDeviceId === '' && this.cachedDeviceId) {
-			await this.safeSettings?.update({ primaryDeviceId: this.cachedDeviceId }, true);
-			this.debugLog('[Plugin] Auto-claimed as primary device: ' + this.cachedDeviceId);
-		}
-
-		this.logOperation?.log('PLUGIN_INITIALIZED', 'Plugin initialized successfully');
-		return true;
-	}
-
-	async initializeModuleClass() {
-		this.todoistRestAPI = new TodoistRestAPI(this.app, this);
-		this.cacheOperation = new CacheOperation(this.app, this);
-		this.taskParser = new TaskParser(this.app, this);
-		this.fileOperation = new FileOperation(this.app, this);
-		this.todoistSyncAPI = new TodoistSyncAPI(this.app, this);
-		this.obsidianToTodoist = new ObsidianToTodoistSync(this.app, this);
-		this.todoistToObsidian = new TodoistToObsidianSync(this.app, this);
-		this.backupOperation = new BackupOperation(this.app, this);
-		this.databaseChecker = new DatabaseChecker(this.app, this);
-		this.deviceManager = new DeviceManager(this.app, this);
-		this.cachedDeviceId = await this.deviceManager.getDeviceId();
-		this.storagePathManager = new StoragePathManager(this.app, this);
-
-		this.storagePathManager.ensureAllDirs().catch(error => {
-			console.error('[Plugin] Failed to create storage directories:', error);
-		});
-
-		this.logOperation?.loadFromFile().catch(error => {
-			console.error('[Plugin] Failed to load logs from file:', error);
-		});
-
-		try {
-			const loaded = this.todoistSyncAPI?.loadFromCache();
-			if (!loaded) {
-				await this.todoistSyncAPI?.initializeSync();
-			} else {
-				this.debugLog('[Plugin] Loaded sync cache from settings; the first sync will refresh incrementally.');
-			}
-		} catch (error) {
-			console.error('[Plugin] Failed to initialize sync:', error);
-		}
+		return this.canSave && this.store.save();
 	}
 
 	isPrimaryDevice(): boolean {
-		return this.settings.primaryDeviceId !== '' && this.settings.primaryDeviceId === this.cachedDeviceId;
+		return this.settings.primaryDeviceId === this.deviceId;
 	}
 
-	async checkModuleClass(): Promise<boolean> {
-		if (this.settings.apiInitialized === true) {
-			if (
-				this.todoistRestAPI === undefined ||
-				this.todoistSyncAPI === undefined ||
-				this.cacheOperation === undefined ||
-				this.fileOperation === undefined ||
-				this.obsidianToTodoist === undefined ||
-				this.taskParser === undefined ||
-				this.deviceManager === undefined
-			) {
-				await this.initializeModuleClass();
-			}
-			return true;
-		} else {
-			const now = Date.now();
-			if (now - this.lastApiNoticeTime > 60_000) {
-				new Notice(`Please enter the correct Todoist API token`);
-				this.lastApiNoticeTime = now;
-			}
-			return false;
-		}
+	/** Whether the tasks in this note are none of our business. */
+	isExcluded(path: string): boolean {
+		// Neither is part of the public API.
+		const app = this.app as any;
+		const templateFolders = [
+			app.internalPlugins?.getPluginById?.('templates')?.instance?.options?.folder,
+			app.plugins?.getPlugin?.('templater-obsidian')?.settings?.templates_folder,
+		];
+		return path.endsWith('.excalidraw.md')
+			|| [...this.settings.excludedFolders, ...templateFolders].some((folder) => folder && path.startsWith(`${folder}/`));
 	}
 
-	async setStatusBarText() {
-		if (!await this.checkModuleClass()) return;
-		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (!view) {
-			this.statusBar.setText('');
-		} else {
-			const filepath = view.file?.path;
-			if (filepath === undefined) {
-				this.debugLog('file path undefined');
-				return;
-			}
-			const defaultProjectName = await this.cacheOperation!.getDefaultProjectNameForFilepath(filepath);
-			if (defaultProjectName === undefined) {
-				this.debugLog('projectName undefined');
-				return;
-			}
-			this.statusBar.setText(defaultProjectName);
-		}
+	showDefaultProject(): void {
+		const path = this.app.workspace.getActiveViewOfType(MarkdownView)?.file?.path;
+		this.statusBar.setText(path ? this.defaultProject(path).name : '');
+	}
+
+	defaultProject(path: string): { id: string; name: string } {
+		const { fileMetadata, defaultProjectId, defaultProjectName } = this.settings;
+		const id = fileMetadata[path]?.defaultProjectId ?? defaultProjectId;
+		return this.todoist.projects.find((project) => project.id === id) ?? { id, name: defaultProjectName };
 	}
 }

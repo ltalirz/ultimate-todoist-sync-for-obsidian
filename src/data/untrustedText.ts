@@ -22,9 +22,3 @@ export function toSafeLine(text: string): string {
         .replace(/([[(][^\][()]*?):{2,}/g, '$1:')
         .trim();
 }
-
-/** Whether a vault line already shows this Todoist text, as is or made safe. */
-export function showsTodoistText(vaultText: string, todoistText: string): boolean {
-    const shown = vaultText.trim();
-    return shown === todoistText.trim() || shown === toSafeLine(todoistText);
-}

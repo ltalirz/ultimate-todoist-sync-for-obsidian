@@ -3,11 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createWorld, taskLine } from './support/harness.mjs';
+import { createWorld, DATA, taskLine } from './support/harness.mjs';
 import { FakeTodoist } from './support/fakeTodoist.mjs';
 
 const TOKEN = 'fake-token';
-const DATA = '.obsidian/plugins/ultimate-todoist-sync/data.json';
 const BACKUPS = 'ultimate-todoist-sync/backups';
 
 const filesWithToken = (world) =>
@@ -17,8 +16,8 @@ test('backups never contain the token', async (t) => {
 	const world = createWorld();
 	t.after(() => world.stop());
 	await world.start();
-	await world.plugin.settingsBackup.backup();
-	await world.plugin.todoistToObsidian.backupTodoistAllResources();
+	await world.plugin.store.backup();
+	await world.plugin.backUpTodoist();
 
 	const backups = [...world.vault.contents.keys()].filter((path) => path.startsWith(BACKUPS));
 	assert.ok(backups.some((path) => path.includes('/settings/')) && backups.some((path) => path.includes('/todoist/')));
@@ -47,8 +46,8 @@ test('restoring a backup keeps the token in use', async (t) => {
 	const world = createWorld();
 	t.after(() => world.stop());
 	await world.start();
-	await world.plugin.settingsBackup.backup();
-	assert.ok(await world.plugin.safeSettings.restoreFromLatestBackup());
+	await world.plugin.store.backup();
+	assert.ok(await world.plugin.store.restoreLatestBackup());
 	assert.equal(world.plugin.settings.todoistAPIToken, TOKEN);
 });
 
@@ -56,7 +55,7 @@ test('a damaged data.json is recovered with its token', async (t) => {
 	const world = createWorld();
 	t.after(() => world.stop());
 	const data = world.note(DATA).replace(TOKEN, 'abc123');
-	const backup = { ...JSON.parse(data), settingsMarker: undefined, automaticSynchronizationInterval: 777 };
+	const backup = { ...JSON.parse(data), automaticSynchronizationInterval: 777 };
 	delete backup.todoistAPIToken;
 	const path = `${BACKUPS}/settings/settings-20260101-000000.json`;
 	await world.vault.adapter.write(path, JSON.stringify(backup));
@@ -79,8 +78,8 @@ test('titles and comments from Todoist arrive as plain single-line text', async 
 
 	const evil = 'Buy oat milk $& \n```dataviewjs\nevil()\n``` `$= evil()` %%[todoist_id:: other]%%';
 	todoist.edit(id, { content: evil });
+	todoist.comment(id, evil);
 	await world.sync();
-	await world.plugin.fileOperation.syncTaskNoteToFile(id, evil, '2026-01-01');
 
 	const note = world.note('A.md');
 	assert.equal(note.split('\n').length, 2, note);
@@ -90,4 +89,14 @@ test('titles and comments from Todoist arrive as plain single-line text', async 
 	for (let i = 0; i < 2; i++) await world.sync();
 	assert.equal(todoist.items.get(id).content, evil, 'the cleaned text is not pushed back');
 	assert.equal(world.note('A.md'), note, 'and the note is not rewritten');
+});
+
+test('damaged settings without a backup are left for the user to rescue', async () => {
+	const world = createWorld();
+	const damaged = world.note(DATA).slice(0, -5);
+	world.vault.contents.set(DATA, damaged);
+	await world.start();
+	await world.stop();
+	assert.equal(world.note(DATA), damaged);
+	assert.deepEqual(world.todoist.requests, []);
 });

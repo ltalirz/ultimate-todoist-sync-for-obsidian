@@ -1,181 +1,77 @@
-import { App } from 'obsidian';
-import UltimateTodoistSyncForObsidian from "../../main";
+import type { DataAdapter } from 'obsidian';
+
+import type { PluginSettings } from '../settings/schema';
+import { ensureFolder } from './files';
 
 export type SyncDirection = 'obsidian→todoist' | 'todoist→obsidian';
 
 export interface LogEntry {
-    timestamp: number;
-    action: string;
-    details: string;
-    filePath?: string;
-    taskId?: string;
-    direction?: SyncDirection;
+	timestamp: number;
+	action: string;
+	details: string;
+	filePath?: string;
+	taskId?: string;
+	direction?: SyncDirection;
 }
 
-export class LogOperation {
-    private app: App;
-    private plugin: UltimateTodoistSyncForObsidian;
-    private memoryLogs: LogEntry[] = [];
-    private unsavedLogs: LogEntry[] = [];
-    private isFlushing = false;
-    private readonly BATCH_SIZE = 20;
-    private readonly MAX_MEMORY_LOGS = 500;
+const MAX_IN_MEMORY = 500;
+const MAX_FILE_SIZE = 1024 * 1024;
 
-    constructor(app: App, plugin: UltimateTodoistSyncForObsidian) {
-        this.app = app;
-        this.plugin = plugin;
-    }
+/** What the sync did, for the log viewer. */
+export class Log {
+	private recent: LogEntry[] = [];
+	private unsaved: LogEntry[] = [];
 
-    async loadFromFile(): Promise<void> {
-        if (!this.plugin.settings.logFileEnabled || !this.plugin.storagePathManager) {
-            return;
-        }
+	constructor(private adapter: DataAdapter, private settings: () => PluginSettings) {}
 
-        try {
-            const logPath = this.plugin.storagePathManager.getLogFilePath();
-            const adapter = this.app.vault.adapter;
+	add(action: string, details: string, filePath?: string, taskId?: string, direction?: SyncDirection): void {
+		if (!this.settings().enableLog) return;
+		const entry = { timestamp: Date.now(), action, details, filePath, taskId, direction };
+		this.recent = [...this.recent, entry].slice(-MAX_IN_MEMORY);
+		this.unsaved.push(entry);
+	}
 
-            const exists = await adapter.exists(logPath);
-            if (!exists) return;
+	get entries(): LogEntry[] {
+		return this.recent;
+	}
 
-            const content = await adapter.read(logPath);
-            if (!content) return;
+	async load(): Promise<void> {
+		this.recent = (await this.read()).slice(-MAX_IN_MEMORY);
+	}
 
-            try {
-                const data = JSON.parse(content);
-                if (Array.isArray(data)) {
-                    this.memoryLogs = data.slice(-this.MAX_MEMORY_LOGS);
-                }
-            } catch {
-                this.memoryLogs = [];
-            }
-        } catch (error) {
-            console.error('[LogOperation] Failed to load logs from file:', error);
-        }
-    }
+	async flush(): Promise<void> {
+		if (this.unsaved.length === 0) return;
+		const entries = [...await this.read(), ...this.unsaved.splice(0)];
+		let text = JSON.stringify(entries);
+		if (text.length > MAX_FILE_SIZE) text = JSON.stringify(entries.slice(-Math.floor(entries.length * 0.8)));
+		try {
+			await ensureFolder(this.adapter, this.folder);
+			await this.adapter.write(this.path, text);
+		} catch (error) {
+			console.error('[Todoist Sync] Could not write the log:', error);
+		}
+	}
 
-    log(action: string, details: string, filePath?: string, taskId?: string, direction?: SyncDirection): void {
-        if (!this.plugin.settings.enableLog) {
-            return;
-        }
+	async clear(): Promise<void> {
+		this.recent = [];
+		this.unsaved = [];
+		if (await this.adapter.exists(this.path)) await this.adapter.write(this.path, '[]');
+	}
 
-        const logEntry: LogEntry = {
-            timestamp: Date.now(),
-            action,
-            details,
-            filePath,
-            taskId,
-            direction
-        };
+	private get folder(): string {
+		return `${this.settings().storageDirectory}/logs`;
+	}
 
-        this.memoryLogs.push(logEntry);
-        if (this.memoryLogs.length > this.MAX_MEMORY_LOGS) {
-            this.memoryLogs = this.memoryLogs.slice(-this.MAX_MEMORY_LOGS);
-        }
+	private get path(): string {
+		return `${this.folder}/todoist-sync-logs.json`;
+	}
 
-        if (this.plugin.settings.logFileEnabled) {
-            this.unsavedLogs.push(logEntry);
-            if (this.unsavedLogs.length >= this.BATCH_SIZE) {
-                this.flushToFile();
-            }
-        }
-
-        if (this.plugin.settings.debugMode) {
-            this.plugin.debugLog(`[Log] ${action}: ${details}`, { filePath, taskId });
-        }
-    }
-
-    public async flushToFile(): Promise<void> {
-        if (!this.plugin.settings.logFileEnabled || !this.plugin.storagePathManager) {
-            this.unsavedLogs = [];
-            return;
-        }
-
-        if (this.isFlushing) return;
-        this.isFlushing = true;
-
-        try {
-            await this.plugin.storagePathManager.ensureDir(
-                this.plugin.storagePathManager.getLogsBasePath()
-            );
-
-            const logPath = this.plugin.storagePathManager.getLogFilePath();
-            const adapter = this.app.vault.adapter;
-
-            const toFlush = this.unsavedLogs;
-            this.unsavedLogs = [];
-
-            if (toFlush.length === 0) return;
-
-            const fileLogs = await this.readLogsFromDisk(adapter, logPath);
-            fileLogs.push(...toFlush);
-
-            const maxSize = this.plugin.settings.maxLogFileSize || (1024 * 1024);
-            let output = JSON.stringify(fileLogs);
-
-            if (output.length > maxSize) {
-                const retentionPercent = this.plugin.settings.logRetentionPercent || 80;
-                const keepCount = Math.floor(fileLogs.length * retentionPercent / 100);
-                const trimmed = fileLogs.slice(-keepCount);
-                output = JSON.stringify(trimmed);
-            }
-
-            await adapter.write(logPath, output);
-        } catch (error) {
-            console.error('[LogOperation] Failed to flush logs to file:', error);
-        } finally {
-            this.isFlushing = false;
-        }
-    }
-
-    private async readLogsFromDisk(adapter: any, logPath: string): Promise<LogEntry[]> {
-        try {
-            const exists = await adapter.exists(logPath);
-            if (!exists) return [];
-
-            const content = await adapter.read(logPath);
-            if (!content) return [];
-
-            const parsed = JSON.parse(content);
-            return Array.isArray(parsed) ? parsed : [];
-        } catch {
-            return [];
-        }
-    }
-
-    async clearLogs(): Promise<void> {
-        this.memoryLogs = [];
-        this.unsavedLogs = [];
-
-        if (this.plugin.storagePathManager) {
-            try {
-                const logPath = this.plugin.storagePathManager.getLogFilePath();
-                const adapter = this.app.vault.adapter;
-                const exists = await adapter.exists(logPath);
-                if (exists) {
-                    await adapter.write(logPath, '[]');
-                }
-            } catch (error) {
-                console.error('[LogOperation] Failed to clear log file:', error);
-            }
-        }
-    }
-
-    getLogs(): LogEntry[] {
-        return [...this.memoryLogs];
-    }
-
-    getLogsAsText(): string {
-        if (this.memoryLogs.length === 0) {
-            return 'No logs available.';
-        }
-
-        return this.memoryLogs.map(log => {
-            const date = new Date(log.timestamp).toLocaleString();
-            const dirInfo = log.direction ? ` [${log.direction}]` : '';
-            const fileInfo = log.filePath ? ` [${log.filePath}]` : '';
-            const taskInfo = log.taskId ? ` (task: ${log.taskId})` : '';
-            return `[${date}]${dirInfo} ${log.action}: ${log.details}${fileInfo}${taskInfo}`;
-        }).join('\n');
-    }
+	private async read(): Promise<LogEntry[]> {
+		try {
+			const entries = JSON.parse(await this.adapter.read(this.path));
+			return Array.isArray(entries) ? entries : [];
+		} catch {
+			return [];
+		}
+	}
 }

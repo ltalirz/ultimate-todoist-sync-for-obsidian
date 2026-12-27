@@ -11,10 +11,6 @@
 const DUE_DATE_EMOJI = '🗓️|📅|📆|🗓';
 
 /**
- * All markers are stripped globally and case-insensitively — Todoist's legacy
- * URL is `showTask`, camel-cased, which a lowercase pattern silently missed,
- * leaving the whole link in the compared text.
- *
  * All markers are stripped globally. A line can legitimately carry more than one
  * of several of these (older versions of the plugin could write a second link and
  * id block onto the same line), and a non-global strip left the extras in the
@@ -35,8 +31,9 @@ const STRIP_PATTERNS: RegExp[] = [
     /(?:^|\s)(?:https?:\/\/(?:app\.)?todoist\.com\/(?:app\/task\/|showtask\?id=)|todoist:\/\/task\?id=)\S+/gi,
 ];
 
-const REMOVE_PRIORITY = /\s!!([1-4])\s/g;
-const REMOVE_TAGS = /#[\w一-龥-]+/g;
+const REMOVE_PRIORITY = /\s!!([1-4])(?=\s|$)/g;
+/** A tag, with any letters: `#büro` and `#家` as well as `#home`. */
+export const TAG = /#[\p{L}\p{N}_/-]+/gu;
 const REMOVE_DUE_DATE = new RegExp(`(${DUE_DATE_EMOJI})\\s?\\d{4}-\\d{2}-\\d{2}`, 'g');
 const REMOVE_CHECKBOX = /^(-|\*)\s+\[(x|X| )\]\s/;
 const REMOVE_CHECKBOX_WITH_INDENTATION = /^([ \t]*)?(-|\*)\s+\[(x|X| )\]\s/;
@@ -53,8 +50,8 @@ export function stripTaskContent(lineText: string): string {
     }
 
     return content
-        .replace(REMOVE_PRIORITY, ' ')
-        .replace(REMOVE_TAGS, '')
+        .replace(REMOVE_PRIORITY, '')
+        .replace(TAG, '')
         .replace(REMOVE_DUE_DATE, '')
         .replace(REMOVE_CHECKBOX, '')
         .replace(REMOVE_CHECKBOX_WITH_INDENTATION, '')

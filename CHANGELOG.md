@@ -1,5 +1,26 @@
 ## CHANGELOG
 
+### Unreleased
+
+#### Changed
+- One sync engine replaces the separate directions. It remembers what each side looked like, so only real edits are sent, and Todoist wins if both sides changed (configurable)
+- A task deleted in Todoist leaves its line as it is and is no longer synced
+- Removing a line deletes its task only if the line has not turned up elsewhere after a minute
+- Excluded folders are no longer synced at all, not just exempt from Full Vault Sync
+- Requires Obsidian 1.1.0
+
+#### Fixed
+- Edits made in Todoist were overwritten by the unchanged line
+- Ticking a recurring task could complete it twice
+- Moving a line to another note deleted its task
+
+#### Removed
+- Task manager, database check, report and repair: tasks are relinked automatically
+- Support for ids and data from before Todoist API v1
+- The Todoist SDK; the plugin talks to the API directly
+
+---
+
 ### [2.0.3] - 2026-03-20
 
 #### Fixed
