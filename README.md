@@ -26,28 +26,13 @@ The Ultimate Todoist Sync plugin automatically creates tasks in Todoist and sync
 
 ## Installation
 
-### From within Obsidian
+This is a maintained fork of [HeroBlackInk/ultimate-todoist-sync-for-obsidian](https://github.com/HeroBlackInk/ultimate-todoist-sync-for-obsidian). The version in Obsidian's community plugins comes from there, and does not have the changes made here since 2.0.3.
 
-From Obsidian v1.3.5+, you can activate this plugin within Obsidian by doing the following:
+1. Download `ultimate-todoist-sync.zip` from the [latest release](https://github.com/ltalirz/ultimate-todoist-sync-for-obsidian/releases/latest).
+2. Unzip it into `<vault>/.obsidian/plugins/`. When updating, replace the plugin's files but keep your `data.json`.
+3. Reload Obsidian, and enable `Ultimate Todoist Sync` under `Settings` → `Community plugins`.
 
-1. Open Obsidian's `Settings` window
-2. Select the `Community plugins` tab on the left
-3. Make sure `Restricted mode` is **off**
-4. Click `Browse` next to `Community Plugins`
-5. Search for and click on `Ultimate Todoist Sync`
-6. Click `Install`
-7. Once installed, close the `Community Plugins` window
-8. Under `Installed Plugins`, activate the `Ultimate Todoist Sync` plugin
-
-You can update the plugin following the same procedure, clicking `Update` instead of `Install`
-
-### Manually
-
-If you would rather install the plugin manually, you can do the following:
-
-1. Download the latest release of the plugin from the [Releases](https://github.com/HeroBlackInk/ultimate-todoist-sync-for-obsidian/releases) page.
-2. Extract the downloaded zip file and copy the entire folder to your Obsidian plugins directory.
-3. Enable the plugin in the Obsidian settings.
+Don't click `Update` for this plugin within Obsidian: that would install the original again if it ever gets a newer version.
 
 
 ## Configuration
@@ -141,7 +126,7 @@ The recommended way is to clone the repo directly into your vault's plugin direc
 
 ```bash
 cd /path/to/your-vault/.obsidian/plugins/
-git clone https://github.com/HeroBlackInk/ultimate-todoist-sync-for-obsidian.git
+git clone https://github.com/ltalirz/ultimate-todoist-sync-for-obsidian.git
 cd ultimate-todoist-sync-for-obsidian
 npm install
 ```
