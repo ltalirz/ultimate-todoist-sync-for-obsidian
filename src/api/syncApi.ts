@@ -1207,41 +1207,37 @@ export class TodoistSyncAPI   {
   }
 
   /**
-   * Convert legacy (numeric) IDs to new opaque string IDs by matching task content
+   * Convert legacy (numeric) IDs to new opaque string IDs by matching task content.
+   *
+   * Tasks with a current ID are ignored. They are usually finished ones, and
+   * matching those by title relinks them to an open task that happens to share it.
    * @param tasksNeedConversion - Array of tasks with legacy IDs and their content
    * @returns Mapping from legacy ID to new ID
    */
   async convertLegacyIds(
-    tasksNeedConversion: { taskId: string; content: string; filePath: string; lineNumber: number }[]
+    candidates: { taskId: string; content: string; filePath: string; lineNumber: number }[]
   ): Promise<{ [oldId: string]: string }> {
     const mapping: { [oldId: string]: string } = {};
-    console.log(`[convertLegacyIds] start: inputCandidates=${tasksNeedConversion?.length || 0}`);
-    
-    if (!tasksNeedConversion || tasksNeedConversion.length === 0) {
-      console.log('[convertLegacyIds] early-return: no candidates');
+    const tasksNeedConversion = (candidates ?? []).filter(({ taskId }) => /^\d+$/.test(taskId));
+    if (tasksNeedConversion.length === 0) {
       return mapping;
     }
 
     try {
       if (!this.syncData) {
-        console.log('[convertLegacyIds] syncData missing -> fetching full resources');
         this.syncData = await this.getAllResources(true);
       }
       const allTasks = this.syncData?.items || [];
-      console.log(`[convertLegacyIds] todoistItemsLoaded=${allTasks.length}`);
       
       for (const taskInfo of tasksNeedConversion) {
         const normalizedContent = this.normalizeContent(taskInfo.content);
-        console.log(`[convertLegacyIds] checking candidate oldId=${taskInfo.taskId} file=${taskInfo.filePath}:${taskInfo.lineNumber} normalizedContent="${normalizedContent}"`);
         
         const matches = allTasks.filter((t: any) => 
           this.normalizeContent(t.content) === normalizedContent
         );
-        console.log(`[convertLegacyIds] candidate oldId=${taskInfo.taskId} matches=${matches.length}`);
         
         if (matches.length === 0) {
           this.plugin.debugLog(`[convertLegacyIds] No match found for: ${taskInfo.content}`);
-          console.log(`[convertLegacyIds] skip-no-match oldId=${taskInfo.taskId}`);
           continue;
         }
         
@@ -1253,25 +1249,20 @@ export class TodoistSyncAPI   {
           });
           if (filePathMatches.length === 1) {
             mapping[taskInfo.taskId] = filePathMatches[0].id;
-            console.log(`[convertLegacyIds] resolved-by-filepath oldId=${taskInfo.taskId} -> newId=${filePathMatches[0].id}`);
             this.plugin.debugLog(`[convertLegacyIds] Resolved ambiguous match via filePath: ${taskInfo.taskId} -> ${filePathMatches[0].id}`);
             continue;
           }
           console.warn(`[convertLegacyIds] Multiple matches found for "${taskInfo.content}" in ${taskInfo.filePath}:${taskInfo.lineNumber}, skipping (${filePathMatches.length} after filepath filter)...`);
-          console.log(`[convertLegacyIds] skip-ambiguous-after-filepath oldId=${taskInfo.taskId}`);
           continue;
         }
         
         mapping[taskInfo.taskId] = matches[0].id;
-        console.log(`[convertLegacyIds] mapped oldId=${taskInfo.taskId} -> newId=${matches[0].id}`);
         this.plugin.debugLog(`[convertLegacyIds] Mapped ${taskInfo.taskId} -> ${matches[0].id} (${taskInfo.content})`);
       }
       
       this.plugin.debugLog(`[convertLegacyIds] Converted ${Object.keys(mapping).length} IDs`);
-      console.log(`[convertLegacyIds] done: converted=${Object.keys(mapping).length} input=${tasksNeedConversion.length}`);
     } catch (error) {
       console.error('[convertLegacyIds] Error converting legacy IDs:', error);
-      console.log('[convertLegacyIds] failed: throwing error to caller');
       throw error;
     }
     
