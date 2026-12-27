@@ -1,6 +1,6 @@
 import UltimateTodoistSyncForObsidian from "../../main";
 import { App, Editor, MarkdownView, Notice, TFile } from 'obsidian';
-import { resolveVanishedTask } from './vanishedTaskAction';
+import { needsCompletionLookup, resolveVanishedTask } from './vanishedTaskAction';
 
 export class ObsidianToTodoistSync {
     app: App;
@@ -539,18 +539,25 @@ export class ObsidianToTodoistSync {
             // Todoist drops out of /api/v1/sync entirely rather than coming back
             // with checked=true, so ask Todoist which it was before concluding.
             if (!savedTask) {
+                const vaultCompleted = lineTask.isCompleted === true;
                 const action = resolveVanishedTask({
-                    completionState: await todoistSyncAPI.GetTaskCompletionState(lineTask_todoist_id),
-                    vaultCompleted: lineTask.isCompleted === true,
+                    completionState: !todoistSyncAPI.isFresh() || needsCompletionLookup(lineTask_todoist_id, vaultCompleted)
+                        ? await todoistSyncAPI.GetTaskCompletionState(lineTask_todoist_id)
+                        : 'gone',
+                    vaultCompleted,
                     mappingAgeMs: taskMapping.createdAt === undefined
                         ? undefined
                         : Date.now() - taskMapping.createdAt,
                     creationGraceMs: ObsidianToTodoistSync.CONFLICT_GRACE_MS,
                 });
 
+                if (action === 'complete-in-vault' && this.plugin.settings.todoistToObsidianEnabled) {
+                    // The pull ticks the checkbox, but only while the task is still
+                    // being synced: settling it here would leave it open for good.
+                    return;
+                }
                 if (action === 'complete-in-vault' || action === 'settle') {
-                    // Done in Todoist. Settle it rather than reporting a problem —
-                    // the pull direction ticks the checkbox when it is enabled.
+                    // Done in Todoist. Settle it rather than reporting a problem.
                     await cacheOperation.setTaskFileMapping(lineTask_todoist_id, taskMapping.filePath, 'nonActive', false);
                     this.plugin.debugLog(`[lineModifiedTaskCheck] Task ${lineTask_todoist_id} is completed in Todoist, marking nonActive`);
                     this.plugin.logOperation?.log('TODOIST_TASK_COMPLETED', `Task completed in Todoist: ${lineTask_todoist_id}`, filepath, lineTask_todoist_id, 'todoist→obsidian');
@@ -723,7 +730,8 @@ export class ObsidianToTodoistSync {
         }
     }
 
-    async fullTextModifiedTaskCheck(file_path: string): Promise<void> {
+    /** @param knownContent the note's current text, if the caller has just read it. */
+    async fullTextModifiedTaskCheck(file_path: string, knownContent?: string): Promise<void> {
         const { taskParser, fileOperation } = this.requireServices();
         let file;
         let currentFileValue;
@@ -733,7 +741,7 @@ export class ObsidianToTodoistSync {
         try {
             if (file_path) {
                 filepath = file_path;
-                currentFileValue = await fileOperation.readLiveFileContent(file_path);
+                currentFileValue = knownContent ?? await fileOperation.readLiveFileContent(file_path);
             } else {
                 view = this.app.workspace.getActiveViewOfType(MarkdownView);
                 file = this.app.workspace.getActiveFile();

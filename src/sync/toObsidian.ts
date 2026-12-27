@@ -1,7 +1,7 @@
 import UltimateTodoistSyncForObsidian from "../../main";
 import { App, Notice } from 'obsidian';
 import { StoragePathManager } from '../storage/pathManager';
-import { resolveVanishedTask } from './vanishedTaskAction';
+import { needsCompletionLookup, resolveVanishedTask, VanishedTaskAction } from './vanishedTaskAction';
 
 export class TodoistToObsidianSync {
     app: App;
@@ -21,8 +21,6 @@ export class TodoistToObsidianSync {
     /** @returns how many tasks were written to the vault. */
     async syncTodoistToObsidian(): Promise<number> {
         try {
-            this.plugin.logOperation?.log('SYNC_START', 'Starting sync from Todoist to Obsidian', undefined, undefined, 'todoist→obsidian');
-
             await this.plugin.todoistSyncAPI!.incrementalSync();
 
             const syncData = this.plugin.todoistSyncAPI!.getSyncData();
@@ -55,6 +53,8 @@ export class TodoistToObsidianSync {
 
             // Set flag: file writes below are from Todoist pull, not user edits
             this.plugin.isSyncingFromTodoist = true;
+            const noteContents = new Map<string, string>();
+            let tickedOff = 0;
             try {
                 for (const taskId of cacheTaskIds) {
                     const mapping = taskFileMapping[taskId];
@@ -68,10 +68,8 @@ export class TodoistToObsidianSync {
                         // tasks drop out of /api/v1/sync entirely. Ask Todoist which
                         // it was, so a task ticked off there gets ticked off here.
                         try {
-                            const settled = await this.applyVanishedTask(taskId, mapping);
-                            if (!settled && this.plugin.settings.debugMode) {
-                                this.plugin.debugLog(`[Todoist→Obsidian] Task ${taskId} not in sync data, nothing concluded yet`);
-                            }
+                            const action = await this.applyVanishedTask(taskId, mapping, noteContents);
+                            if (action === 'complete-in-vault') tickedOff++;
                         } catch (error) {
                             console.error(`[Todoist→Obsidian] Error resolving vanished task ${taskId}:`, error);
                         }
@@ -109,6 +107,10 @@ export class TodoistToObsidianSync {
                 this.plugin.isSyncingFromTodoist = false;
             }
 
+            if (tickedOff > 0) {
+                new Notice(`${tickedOff} task(s) completed in Todoist were ticked off.`);
+                syncedCount += tickedOff;
+            }
             if (syncedCount > 0) {
                 this.plugin.logOperation?.log('SYNC_COMPLETED', `Synced ${syncedCount} tasks from Todoist to Obsidian`);
             }
@@ -124,16 +126,18 @@ export class TodoistToObsidianSync {
     /**
      * Handle a mapped task that is no longer in the sync data.
      *
-     * Returns true when the task reached a settled state (completed here too, or
-     * confirmed gone), false when nothing could be concluded and it should be
-     * looked at again on the next pass.
+     * `noteContents` holds the notes already read in this pass, so that a note with
+     * many finished tasks is read once rather than once per task.
      */
     private async applyVanishedTask(
         taskId: string,
-        mapping: { filePath: string; createdAt?: number }
-    ): Promise<boolean> {
-        const completionState = await this.plugin.todoistSyncAPI!.GetTaskCompletionState(taskId);
-        const vaultCompleted = await this.isTaskCompletedInVault(taskId, mapping.filePath);
+        mapping: { filePath: string; createdAt?: number },
+        noteContents: Map<string, string>
+    ): Promise<VanishedTaskAction> {
+        const vaultCompleted = await this.isTaskCompletedInVault(taskId, mapping.filePath, noteContents);
+        const completionState = needsCompletionLookup(taskId, vaultCompleted)
+            ? await this.plugin.todoistSyncAPI!.GetTaskCompletionState(taskId)
+            : 'gone';
 
         const action = resolveVanishedTask({
             completionState,
@@ -145,23 +149,22 @@ export class TodoistToObsidianSync {
         switch (action) {
             case 'complete-in-vault':
                 await this.plugin.fileOperation!.completeTaskInTheFile(taskId);
-                new Notice(`Task ${taskId} completed from Todoist`);
                 this.plugin.logOperation?.log('TODOIST_TASK_COMPLETED', `Task completed in Todoist: ${taskId}`, mapping.filePath, taskId, 'todoist→obsidian');
                 await this.settleCompletedTask(taskId, mapping.filePath);
-                return true;
+                break;
             case 'settle':
                 await this.settleCompletedTask(taskId, mapping.filePath);
-                return true;
+                break;
             case 'flag-missing':
                 // Genuinely deleted in Todoist while still open here. Leave the
                 // flagging to the push side and the database checker, which own the
                 // issue records and the user-facing resolution flow.
                 this.plugin.debugLog(`[Todoist→Obsidian] Task ${taskId} confirmed deleted in Todoist`);
-                return false;
+                break;
             case 'wait':
-            default:
-                return false;
+                break;
         }
+        return action;
     }
 
     /**
@@ -173,9 +176,11 @@ export class TodoistToObsidianSync {
         this.plugin.debugLog(`[Todoist→Obsidian] Task ${taskId} settled as completed on both sides`);
     }
 
-    private async isTaskCompletedInVault(taskId: string, filePath: string): Promise<boolean> {
+    private async isTaskCompletedInVault(taskId: string, filePath: string, noteContents: Map<string, string>): Promise<boolean> {
         try {
-            const content = await this.plugin.fileOperation!.readLiveFileContent(filePath);
+            const content = noteContents.get(filePath)
+                ?? await this.plugin.fileOperation!.readLiveFileContent(filePath);
+            noteContents.set(filePath, content);
             const line = content.split('\n').find(
                 (candidate) => candidate.includes(taskId) && this.plugin.taskParser!.hasTodoistTag(candidate)
             );

@@ -17,6 +17,8 @@ export type TaskCompletionState =
     | 'active'
     /** Todoist returned 404: really gone. */
     | 'missing'
+    /** Not in Todoist's active set, and not asked why: see needsCompletionLookup. */
+    | 'gone'
     /** The lookup failed (offline, rate limited, auth). Nothing can be concluded. */
     | 'unknown';
 
@@ -40,6 +42,18 @@ export type VanishedTaskContext = {
     creationGraceMs: number;
 };
 
+/**
+ * Whether it matters if a vanished task was completed or deleted. Once the vault
+ * line is ticked it does not, both end in 'settle', and asking costs a request per
+ * task: a vault with 700 finished tasks spent over a minute on exactly that.
+ *
+ * Pre-migration numeric IDs are the exception. The task may be alive under its new
+ * ID, so its absence under the old one proves nothing.
+ */
+export function needsCompletionLookup(taskId: string, vaultCompleted: boolean): boolean {
+    return !vaultCompleted || /^\d+$/.test(taskId);
+}
+
 export function resolveVanishedTask(context: VanishedTaskContext): VanishedTaskAction {
     const { completionState, vaultCompleted, mappingAgeMs, creationGraceMs } = context;
 
@@ -58,6 +72,8 @@ export function resolveVanishedTask(context: VanishedTaskContext): VanishedTaskA
             // Really deleted. A vault line that is already ticked needs no attention;
             // an open one has lost its Todoist counterpart and does.
             return vaultCompleted ? 'settle' : 'flag-missing';
+        case 'gone':
+            return vaultCompleted ? 'settle' : 'wait';
         case 'active':
             // Todoist has it open, so its absence from the sync data was transient.
             return 'wait';

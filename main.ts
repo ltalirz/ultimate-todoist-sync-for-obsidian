@@ -57,6 +57,10 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 		}
 	}
 
+	/** Settles once deferred startup, including the first sync, has finished. */
+	startupComplete: Promise<void> = Promise.resolve();
+	private unloaded = false;
+
 	async onload() {
 		this.loadSucceeded = false;
 		this.saveLock = false;
@@ -93,8 +97,24 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 			return;
 		}
 
-		// Primary device (or unclaimed) → full initialization
+		// Primary device (or unclaimed). Everything past this point touches the
+		// network or the vault, so it waits until Obsidian has finished starting:
+		// Obsidian awaits onload(), and reports a plugin that does work in it as slow.
+		this.app.workspace.onLayoutReady(() => {
+			this.startupComplete = this.start().catch((error) => {
+				console.error('[Plugin] Startup failed:', error);
+			});
+		});
+	}
+
+	private async start(): Promise<void> {
 		await this.initializePlugin();
+		await this.startSyncing();
+	}
+
+	/** Hook up events, commands and the timer, then run the first sync. */
+	private async startSyncing(): Promise<void> {
+		if (this.unloaded) return;
 
 		this.lastLines = new Map();
 		this.scheduler = new SyncScheduler(this);
@@ -103,9 +123,9 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 
 		this.restartSyncSchedulerInterval();
 
-		this.app.workspace.on('active-leaf-change', () => {
+		this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
 			this.setStatusBarText();
-		});
+		}));
 
 		this.addCommand({
 			id: 'set-default-project-for-todoist-task-in-the-current-file',
@@ -124,9 +144,12 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 				new TaskManagerModal(this.app, this).open();
 			}
 		});
+
+		await this.scheduler.run();
 	}
 
 	async onunload() {
+		this.unloaded = true;
 		this.debugLog('Ultimate Todoist Sync for Obsidian is unloaded!');
 		try {
 			await this.logOperation?.flushToFile();
@@ -161,8 +184,12 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 	}
 
 	async modifyTodoistAPI(api: string): Promise<boolean> {
-		const result = await this.initializePlugin();
-		return result === true;
+		const connected = await this.initializePlugin() === true;
+		// Connecting for the first time: onload stopped early for lack of a token.
+		if (connected && !this.scheduler && this.isPrimaryDevice()) {
+			this.startupComplete = this.startSyncing();
+		}
+		return connected;
 	}
 
 	async initializePlugin() {
@@ -212,51 +239,7 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 		}
 
 		this.logOperation?.log('PLUGIN_INITIALIZED', 'Plugin initialized successfully');
-		const startupDatabaseCheckSucceeded = await this.runStartupDatabaseCheck();
-		if (startupDatabaseCheckSucceeded) {
-			new Notice(`Ultimate Todoist Sync loaded successfully.`);
-		} else {
-			new Notice(`Ultimate Todoist Sync loaded with startup sync warnings. Please check console logs.`, 8000);
-		}
 		return true;
-	}
-
-	async runStartupDatabaseCheck(): Promise<boolean> {
-		try {
-			if (!this.databaseChecker) {
-				this.debugLog('Database checker not initialized, skipping startup check');
-				return true;
-			}
-			this.debugLog('Running startup database check...');
-			const result = await this.databaseChecker.checkDatabase();
-			await this.safeSettings?.update({
-				lastDatabaseCheckTime: Date.now()
-			}, true);
-
-			const startupCheckFailed = result.issues.some((issue) =>
-				issue.type === 'issue_unclassified' && issue.details.startsWith('Database check failed:')
-			);
-			if (startupCheckFailed) {
-				new Notice('Startup database check failed to reach Todoist. Please verify network/API status and try sync again.', 10000);
-				return false;
-			}
-
-			if (result.success) {
-				this.debugLog('Startup database check passed');
-				return true;
-			} else {
-				// Settled tasks are excluded: a completed task that has left Todoist's
-				// active set is a normal end state, and reporting it on every launch
-				// trained the warning to be ignored.
-				const settled = result.summary.taskNonActive;
-				const settledNote = settled > 0 ? ` (${settled} settled task(s) need no action.)` : '';
-				new Notice(`Found ${result.actionableIssues} database issue(s). Please use "Fix Database" in settings to resolve them.${settledNote}`);
-				return true;
-			}
-		} catch (error) {
-			console.error('Startup database check failed:', error);
-			return false;
-		}
 	}
 
 	async initializeModuleClass() {
@@ -286,7 +269,7 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 			if (!loaded) {
 				await this.todoistSyncAPI?.initializeSync();
 			} else {
-				this.debugLog('[Plugin] Loaded sync cache from settings; startup database check will refresh incrementally.');
+				this.debugLog('[Plugin] Loaded sync cache from settings; the first sync will refresh incrementally.');
 			}
 		} catch (error) {
 			console.error('[Plugin] Failed to initialize sync:', error);

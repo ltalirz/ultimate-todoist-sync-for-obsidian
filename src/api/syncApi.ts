@@ -46,6 +46,8 @@ export class TodoistSyncAPI   {
 	private syncData: Record<string, any> | null = null;
 	// taskId → what a direct lookup said about a task missing from syncData.
 	private completionStateCache = new Map<string, 'completed' | 'missing'>();
+	private completionLookupsLeft = Infinity;
+	private lastSyncedAt = 0;
 
 	// API-level sync lock — prevents concurrent incrementalSync/initializeSync
 	private _syncRunning = false;
@@ -356,6 +358,7 @@ export class TodoistSyncAPI   {
 		try {
 			const data = await this.getAllResources(true);
 			this.syncData = data;
+			this.lastSyncedAt = Date.now();
 			await this.plugin.safeSettings?.update({ syncDataCache: data }, true);
 			this.plugin.debugLog('[TodoistSyncAPI] Sync initialized with full data and cached');
 			// A full sync answers every waiter, including those that joined mid-run.
@@ -387,6 +390,7 @@ export class TodoistSyncAPI   {
 			do {
 				this._syncDirty = false;
 				const changes = await this.getAllResources(false);
+				this.lastSyncedAt = Date.now();
 				// Detect sync_token expiration: if Todoist returns full_sync=true,
 				// the token was expired/invalid. Fall back to full sync.
 				if (changes.full_sync === true) {
@@ -396,9 +400,14 @@ export class TodoistSyncAPI   {
 					this.plugin.debugLog('[TodoistSyncAPI] Full sync fallback completed');
 					break;
 				}
-				this.mergeSyncData(changes);
-				await this.plugin.safeSettings?.update({ syncDataCache: this.syncData }, true);
-				this.plugin.debugLog('[TodoistSyncAPI] Incremental sync completed and cached');
+				// Nothing new: keep the old token, which stays valid, rather than
+				// rewriting the whole cache in data.json just to store a newer one.
+				const hasChanges = Object.values(changes).some((value) => Array.isArray(value) && value.length > 0);
+				if (hasChanges) {
+					this.mergeSyncData(changes);
+					await this.plugin.safeSettings?.update({ syncDataCache: this.syncData }, true);
+				}
+				this.plugin.debugLog(`[TodoistSyncAPI] Incremental sync completed, changes: ${hasChanges}`);
 			} while (this._syncDirty);
 			// Loop condition guarantees anyone who joined mid-run got a fetch that
 			// started after their change landed.
@@ -1063,6 +1072,9 @@ export class TodoistSyncAPI   {
         return undefined;
       }
 
+      // Just synced, so asking again would not turn it up either.
+      if (this.isFresh()) return undefined;
+
       // Not in local cache — do an incremental sync and retry once.
       // This handles the race where a task was just created and syncData
       // hasn't been updated yet (e.g. lineModifiedTaskCheck fires immediately
@@ -1105,6 +1117,8 @@ export class TodoistSyncAPI   {
       return 'unknown';
     }
 
+    if (this.completionLookupsLeft <= 0) return 'unknown';
+    this.completionLookupsLeft--;
     const state = await restApi.getTaskCompletionState(resolvedId);
     // Only terminal verdicts are cached. 'active' means the absence was transient,
     // so caching it would hide a completion that happens later in the session, and
@@ -1114,6 +1128,16 @@ export class TodoistSyncAPI   {
     }
     this.plugin.debugLog(`[TodoistSyncAPI] Completion state for ${taskId}: ${state}`);
     return state;
+  }
+
+  /** Whether the local copy is recent enough for a task's absence to mean something. */
+  isFresh(): boolean {
+    return Date.now() - this.lastSyncedAt < 30_000;
+  }
+
+  /** Past this many lookups GetTaskCompletionState answers 'unknown': ask again later. */
+  limitCompletionLookups(count: number): void {
+    this.completionLookupsLeft = count;
   }
 
   // Local-only lookup: no network requests, returns undefined if not found

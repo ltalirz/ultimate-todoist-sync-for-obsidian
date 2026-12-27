@@ -219,7 +219,7 @@ export class DatabaseChecker {
      * @param noticeCallback - 可选的进度回调函数
      * @returns DatabaseCheckResult - 检查结果
      */
-    async checkDatabase(noticeCallback?: (message: string) => void): Promise<DatabaseCheckResult> {
+    async checkDatabase(noticeCallback?: (message: string) => void, options: { writeReport?: boolean } = {}): Promise<DatabaseCheckResult> {
         // 初始化问题列表
         const issues: DatabaseCheckIssue[] = [];
         
@@ -347,7 +347,7 @@ export class DatabaseChecker {
             this.plugin.logOperation?.log('DATABASE_CHECKED', `Database check completed: ${actionableIssues} issues needing action, ${summary.taskNonActive} settled`);
 
             // ====== 生成报告 ======
-            const reportPath = await this.generateReport({
+            const reportPath = !options.writeReport ? undefined : await this.generateReport({
                 success: actionableIssues === 0,
                 totalIssues,
                 actionableIssues,
@@ -611,22 +611,16 @@ export class DatabaseChecker {
 
         const legacyIdMapping = new Map<string, string>();
         if (todoistSyncAPI && potentialLegacyCandidates.length > 0) {
-            console.log(`[DatabaseChecker] legacy-preflight start: candidates=${potentialLegacyCandidates.length}`);
             try {
                 const converted = await todoistSyncAPI.convertLegacyIds(potentialLegacyCandidates);
-                console.log(`[DatabaseChecker] legacy-preflight convertLegacyIds returned=${Object.keys(converted).length}`);
                 for (const [oldTaskId, newTaskId] of Object.entries(converted)) {
                     if (newTaskId && newTaskId !== oldTaskId) {
                         legacyIdMapping.set(oldTaskId, newTaskId);
                     }
                 }
-                console.log(`[DatabaseChecker] legacy-preflight usableMappings=${legacyIdMapping.size}`);
             } catch (error) {
                 console.error('[DatabaseChecker] legacy ID preflight failed:', error);
-                console.log('[DatabaseChecker] legacy-preflight failed: proceeding with empty mapping');
             }
-        } else {
-            console.log(`[DatabaseChecker] legacy-preflight skipped: hasApi=${!!todoistSyncAPI} candidates=${potentialLegacyCandidates.length}`);
         }
 
         for (const taskId of allPrimaryTaskIds) {
@@ -882,9 +876,8 @@ export class DatabaseChecker {
      * @returns string | undefined - 报告文件路径，失败时返回 undefined
      */
     async generateReport(result: DatabaseCheckResult): Promise<string | undefined> {
-        // 生成时间戳作为文件名的一部分
-        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const reportFilename = `ultimate-todoist-sync-database-check-${timestamp}.md`;
+        // One file, overwritten: a report per check piles up in the vault's search results.
+        const reportFilename = 'ultimate-todoist-sync-database-check.md';
 
         // 从 result 中获取第一步 Vault vs Mapping 组合统计
         const step1 = result.step1Stats || {

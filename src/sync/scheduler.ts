@@ -1,3 +1,5 @@
+import { TFile } from 'obsidian';
+
 import UltimateTodoistSyncForObsidian from '../../main';
 
 export class SyncScheduler {
@@ -9,6 +11,19 @@ export class SyncScheduler {
 	 * visible to the push. Only applied when the pull actually wrote something.
 	 */
 	private static readonly PULL_SETTLE_MS = 500;
+
+	/**
+	 * How many "was this completed or deleted?" lookups one pass may make. Each is
+	 * its own request, made while holding the sync lock; the rest wait a pass.
+	 */
+	private static readonly MAX_COMPLETION_LOOKUPS = 40;
+
+	/**
+	 * Notes seen to hold nothing to sync, with the state they were in at the time.
+	 * Until that changes there is no need to open them again. Most notes in a vault
+	 * are in here, which is what keeps an idle pass cheap.
+	 */
+	private quietNotes = new Map<string, string>();
 
 	constructor(plugin: UltimateTodoistSyncForObsidian) {
 		this.plugin = plugin;
@@ -22,6 +37,7 @@ export class SyncScheduler {
 		if (!await this.plugin.checkModuleClass()) return;
 
 		this.inProgress = true;
+		this.plugin.todoistSyncAPI?.limitCompletionLookups(SyncScheduler.MAX_COMPLETION_LOOKUPS);
 		this.plugin.debugLog('Todoist scheduled synchronization task started at', new Date().toLocaleString());
 
 		try {
@@ -43,6 +59,15 @@ export class SyncScheduler {
 				pulledCount = await this.plugin.todoistToObsidian!.syncTodoistToObsidian();
 			});
 
+			// The push compares against Todoist's state, so it needs a current copy
+			// even when nothing is pulled into the vault.
+			const { syncEnabled, obsidianToTodoistEnabled, todoistToObsidianEnabled } = this.plugin.settings;
+			if (syncEnabled && obsidianToTodoistEnabled && !todoistToObsidianEnabled) {
+				await this.plugin.todoistSyncAPI?.incrementalSync().catch((error) => {
+					console.error('[Scheduler] Could not refresh Todoist data:', error);
+				});
+			}
+
 			await this.plugin.saveSettings();
 
 			// Let vault writes from the pull settle before the push phase reads
@@ -59,44 +84,16 @@ export class SyncScheduler {
 				this.plugin.debugLog('Files to sync:', filesToSync);
 			}
 
+			const linkedTasks = this.getLinkedTasksByFile();
 			for (const fileKey of filesToSync) {
-				if (this.plugin.settings.debugMode) {
-					this.plugin.debugLog('Syncing file:', fileKey);
-				}
-
-				const lockOk = await this.plugin.syncLockManager.run('obsidianToTodoist', async () => {
-					await this.plugin.obsidianToTodoist!.fullTextNewTaskCheck(fileKey);
-				});
-				if (!lockOk) {
-					this.plugin.debugLog(`[Scheduler] Skipping file sync for ${fileKey}: lock not acquired`);
-					continue;
-				}
-
 				await this.plugin.syncLockManager.run('obsidianToTodoist', async () => {
-					await this.plugin.obsidianToTodoist!.deletedTaskCheck(fileKey);
+					await this.pushFile(fileKey, linkedTasks.get(fileKey) ?? []);
 				});
-
-				await this.plugin.syncLockManager.run('obsidianToTodoist', async () => {
-					await this.plugin.obsidianToTodoist!.fullTextModifiedTaskCheck(fileKey);
-				});
-			}
-			// Periodic database check: every 72h, run three-way consistency check
-			const DB_CHECK_INTERVAL = 72 * 60 * 60 * 1000;
-			const lastDbCheck = this.plugin.settings.lastDatabaseCheckAutoTime || 0;
-			if (Date.now() - lastDbCheck > DB_CHECK_INTERVAL) {
-				this.plugin.debugLog('Periodic database check triggered');
-				try {
-					if (this.plugin.databaseChecker) {
-						await this.plugin.databaseChecker.checkDatabase();
-						await this.plugin.safeSettings?.update({ lastDatabaseCheckAutoTime: Date.now() }, true);
-					}
-				} catch (error) {
-					console.error('[Scheduler] Periodic database check failed:', error);
-				}
 			}
 		} catch (error) {
 			console.error('An error occurred during scheduled sync:', error);
 		} finally {
+			this.plugin.todoistSyncAPI?.limitCompletionLookups(Infinity);
 			try {
 				await this.plugin.logOperation?.flushToFile();
 			} catch (error) {
@@ -105,6 +102,50 @@ export class SyncScheduler {
 			this.inProgress = false;
 			this.plugin.debugLog('Todoist scheduled synchronization task completed at', new Date().toLocaleString());
 		}
+	}
+
+	/** Push one note's changes, opening it only if it may contain any. */
+	private async pushFile(path: string, linkedTaskIds: string[]): Promise<void> {
+		const file = this.plugin.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) return;
+
+		const state = `${file.stat.mtime}:${this.plugin.settings.enableFullVaultSync}`;
+		if (linkedTaskIds.length === 0 && this.quietNotes.get(path) === state) return;
+
+		const push = this.plugin.obsidianToTodoist!;
+		const content = await this.plugin.fileOperation!.readLiveFileContent(path);
+		const hasNewTask = content.split('\n').some((line) => this.isNewTaskLine(line));
+
+		if (hasNewTask) await push.fullTextNewTaskCheck(path);
+		if (linkedTaskIds.some((id) => !content.includes(id))) await push.deletedTaskCheck(path);
+		if (linkedTaskIds.length > 0) {
+			// Creating tasks rewrote the note, so what was read above is out of date.
+			await push.fullTextModifiedTaskCheck(path, hasNewTask ? undefined : content);
+		}
+
+		if (!hasNewTask && linkedTaskIds.length === 0) this.quietNotes.set(path, state);
+		else this.quietNotes.delete(path);
+	}
+
+	private isNewTaskLine(line: string): boolean {
+		const parser = this.plugin.taskParser!;
+		if (parser.hasTodoistId(line)) return false;
+		if (parser.hasTodoistTag(line)) return true;
+		return this.plugin.settings.enableFullVaultSync
+			&& parser.isMarkdownTask(line)
+			&& parser.getTaskContentFromLineText(line) !== '';
+	}
+
+	/** Tasks still being synced, by note. Settled ones need no further attention. */
+	private getLinkedTasksByFile(): Map<string, string[]> {
+		const byFile = new Map<string, string[]>();
+		for (const [taskId, { filePath, syncEnabled }] of Object.entries(this.plugin.settings.taskFileMapping)) {
+			if (syncEnabled === false) continue;
+			const ids = byFile.get(filePath);
+			if (ids) ids.push(taskId);
+			else byFile.set(filePath, [taskId]);
+		}
+		return byFile;
 	}
 
 	private getUniqueFiles(): string[] {

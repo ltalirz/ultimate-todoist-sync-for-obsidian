@@ -64,7 +64,6 @@ export interface UltimateTodoistSyncSettings {
     lastStorageDirectory: string | null;
     conflictResolutionStrategy: 'todoist-wins' | 'obsidian-wins' | 'manual';
     lastFullSyncTime: number | null;
-    lastDatabaseCheckAutoTime: number | null;
     primaryDeviceId: string;
     schemaVersion: number;
     excludedFolders: string[];
@@ -98,7 +97,6 @@ export const DEFAULT_SETTINGS: UltimateTodoistSyncSettings = {
     lastStorageDirectory: null,
     conflictResolutionStrategy: 'manual',
     lastFullSyncTime: null,
-    lastDatabaseCheckAutoTime: null,
     primaryDeviceId: '',
     schemaVersion: 1,
     excludedFolders: [],
@@ -519,7 +517,9 @@ export class UltimateTodoistSyncSettingTab extends PluginSettingTab {
                     try {
                         const result = await this.plugin.databaseChecker.checkDatabase((msg) => {
                             verifyNotice.setMessage(msg);
-                        });
+                        }, { writeReport: true });
+                        await this.plugin.safeSettings?.update({ lastDatabaseCheckTime: Date.now() }, true);
+                        updateCheckStatus();
                         await this.applyDatabaseIssuesToMapping(result);
                         verifyNotice.hide();
                         const todoistCount = this.plugin.todoistSyncAPI?.getSyncData()?.items?.length ?? 0;
@@ -622,7 +622,7 @@ export class UltimateTodoistSyncSettingTab extends PluginSettingTab {
                         progressNotice.setMessage('Step 4/4: Re-checking database...');
                         const after = await databaseChecker.checkDatabase((msg) => {
                             progressNotice.setMessage(`Step 4/4: ${msg}`);
-                        });
+                        }, { writeReport: true });
                         await this.applyDatabaseIssuesToMapping(after);
                         progressNotice.hide();
                         const fixedCount = Math.max(0, before.actionableIssues - after.actionableIssues);
