@@ -35,6 +35,7 @@ data.json
 /.sisyphus/
 /tests/*
 !/tests/unit/
+!/tests/integration/
 tests/.build/
 AGENTS.md
 device-id

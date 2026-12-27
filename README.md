@@ -167,19 +167,20 @@ After each rebuild, reload Obsidian (`Ctrl/Cmd+P` → "Reload app without saving
 ### Tests
 
 ```bash
-# Run the unit tests
+# Run all tests
 npm test
 
 # Run a single test file
 node --test tests/unit/editorContentDiff.test.mjs
 ```
 
-`npm test` runs Node's built-in test runner over `tests/unit/`. A `pretest` step
+`npm test` runs Node's built-in test runner over `tests/unit/`
+and `tests/integration/`. A `pretest` step
 bundles the modules under test to `tests/.build/` first (they are TypeScript, and
 the tests import the compiled output), so run `npm test` rather than `node --test`
 on its own after changing source — or the tests will run against a stale bundle.
 
-Tests cover the pure decision logic that is expensive to get wrong and awkward to
+The unit tests cover the pure decision logic that is expensive to get wrong and awkward to
 verify by hand in Obsidian:
 
 | Module | What is covered |
@@ -187,10 +188,13 @@ verify by hand in Obsidian:
 | `src/vault/editorContentDiff.ts` | The line-range edit used to write into an open editor. A wrong range corrupts the user's note, so this is checked against a fake editor that rejects out-of-range positions, over hand-written cases plus 20k randomised document pairs. |
 | `src/sync/vanishedTaskAction.ts` | What to do about a task missing from the Sync API response — completed in Todoist, deleted, or not yet synced. Getting it wrong either disables a live task or keeps pushing to a deleted one. |
 
-Logic that needs the Obsidian or Todoist API is not unit-tested; verify those by
-running the plugin against a real vault (see Manual Install below). When adding a
-test, prefer extracting the decision into a module with no `obsidian` import — that
-is what makes it importable from a test at all.
+The integration tests run the whole bundled plugin against an in-memory vault and a
+fake Todoist (`tests/integration/support/`), so no account, network or Obsidian
+install is needed. They cover startup, what an idle sync costs, and the workflows
+that have broken before. When fixing a sync bug, reproduce it there first.
+
+They do not cover the open editor (typing, clicking a checkbox) or the settings and
+modal UI; check those by hand in a real vault (see Manual Install below).
 
 ### Project Structure
 
@@ -205,7 +209,7 @@ src/
 ├── settings/        # Settings UI and migration
 ├── plugin/          # Event handlers and lifecycle
 └── ui/              # Modals (task manager, project picker)
-tests/unit/          # Unit tests (see Tests above)
+tests/               # Unit and integration tests (see Tests above)
 ```
 
 ### Manual Install
