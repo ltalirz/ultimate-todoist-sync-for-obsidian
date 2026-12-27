@@ -5,11 +5,7 @@ The Ultimate Todoist Sync plugin automatically creates tasks in Todoist and sync
 
 ## Demo
 
-### Usage
-![Alt Text](/attachment/demo.gif)
-
-### Settings page
-<img src="/attachment/settings.png" width="500">
+![Typing a task in Obsidian and seeing it in Todoist](/attachment/demo.gif)
 
 
 ## Features
@@ -59,20 +55,20 @@ If you would rather install the plugin manually, you can do the following:
 1. Open Obsidian's `Settings` window
 2. Select the `Community plugins` tab on the left
 3. Under `Installed plugins`, click the gear icon next to the `Ultimate Todoist Sync` plugin
-4. Enter your Todoist API token
+4. Enter your Todoist API token (in Todoist: Settings → Integrations → Developer) and click `Connect`
 
 
 ## Settings
 
-1. **Automatic synchronization interval time**
-   The time interval for automatic synchronization is set to 300 seconds by default, which means it runs every 5 minutes. You can modify it yourself.
+1. **Sync interval**
+   How often to sync, in seconds: 300 by default, and at least 20.
 
 2. **Default project**
    New tasks will be added to the default project, and you can change the default project in the settings or use a project tag to specify a particular project.
 
 3. **Obsidian → Todoist** (default: on)
    - *Everything* (default): edits to text, due date, priority and labels are sent,
-     and removing a line deletes its task.
+     and removing a line deletes its task, unless the line turns up again within a minute.
    - *New tasks and completion only*: Todoist owns the rest. Removing a line
      unlinks the task rather than deleting it.
 
@@ -86,10 +82,16 @@ If you would rather install the plugin manually, you can do the following:
    over it.
 
 6. **Full vault sync**
-   By enabling this option, the plugin will automatically add `#todoist` to all tasks in your vault.
+   Off by default. Sends every task in your vault to Todoist, and adds `#todoist` to its line.
 
 7. **Excluded folders**
    Notes in these folders are not synced. Template folders, hidden folders, and plugin storage are excluded automatically.
+
+8. **Primary device**
+   If you open the vault on several devices, only this one syncs with Todoist.
+
+9. **Backups**
+   Settings and changed notes are backed up to the storage folder in your vault. The API token is left out.
 
 
 ## How it syncs
@@ -108,7 +110,7 @@ compares. It syncs on a timer, and about two seconds after you stop typing.
 
 | Syntax | Description | Example |
 | --- | --- | --- |
-|#todoist|Tasks marked with `#todoist` will be added to Todoist, while tasks without the `#todoist` tag will not be processed. If you have enabled Full vault sync in the settings, `#todoist` will be added automatically.| `- [ ] task #todoist`|
+|#todoist|Tasks marked with `#todoist` will be added to Todoist, while tasks without the `#todoist` tag will not be processed. Tasks that were already there are picked up once you edit their note. If you have enabled Full vault sync in the settings, `#todoist` will be added automatically.| `- [ ] task #todoist`|
 | 📅YYYY-MM-DD | The date format is 📅YYYY-MM-DD, indicating the due date of a task. | `- [ ] task content 📅2025-02-05 #todoist`   <br>Supports the following calendar emojis: 📅📆🗓🗓️|
 | #projectTag | New tasks will be added to the default project (e.g. inbox). You can change the default project in the settings or use a tag with the same name to specify a particular project. | `- [ ] taskA #todoist` will be added to inbox.<br>`- [ ] taskB #tag #testProject #todoist` will be added to testProject.|
 | #tag | Note that all tags without a project of the same name are treated as normal tags. | `- [ ] task #tagA #tagB #tagC #todoist` |
