@@ -3,6 +3,8 @@
 // Vault I/O is counted, because "how much work does an idle sync do" is one of
 // the things worth asserting on.
 
+import { createUi } from './ui.mjs';
+
 const basename = (path) => path.slice(path.lastIndexOf('/') + 1);
 
 export class TAbstractFile {
@@ -101,7 +103,9 @@ export class FakeVault extends Events {
 		return this.getFiles().filter((f) => f.extension === 'md');
 	}
 	getAllLoadedFiles() {
-		return [...this.getFiles(), ...[...this.folders].map((p) => new TFolder(p))];
+		const folders = new Set(this.folders);
+		for (const path of this.files.keys()) if (path.includes('/')) folders.add(path.slice(0, path.lastIndexOf('/')));
+		return [...[...folders].map((path) => new TFolder(path)), ...this.files.values()];
 	}
 	getAbstractFileByPath(path) {
 		return this.files.get(path) ?? (this.folders.has(path) ? new TFolder(path) : null);
@@ -215,6 +219,7 @@ export class FakeWorkspace extends Events {
 export function createObsidianModule({ requestUrl }) {
 	const notices = [];
 	const domHandlers = [];
+	const ui = createUi();
 
 	class Notice {
 		constructor(message) {
@@ -236,8 +241,12 @@ export function createObsidianModule({ requestUrl }) {
 		addStatusBarItem() {
 			return { setText() {} };
 		}
-		addSettingTab() {}
-		addCommand() {}
+		addSettingTab(tab) {
+			ui.tab = tab;
+		}
+		addCommand(command) {
+			ui.commands.push(command);
+		}
 		registerEvent() {}
 		registerDomEvent(target, name, handler) {
 			domHandlers.push({ name, handler });
@@ -259,12 +268,11 @@ export function createObsidianModule({ requestUrl }) {
 			TFolder,
 			TAbstractFile,
 			MarkdownView,
-			Modal: class Modal {},
-			PluginSettingTab: class PluginSettingTab {},
-			Setting: class Setting {},
+			...ui.classes,
 			requestUrl,
 		},
 		notices,
+		ui,
 		triggerDom: (name) => domHandlers.filter((h) => h.name === name).forEach((h) => h.handler({})),
 	};
 }

@@ -186,9 +186,11 @@ network or Obsidian install is needed:
 | `sync.test.mjs` | Changes on either side or both, moved and removed lines, failures |
 | `editing.test.mjs` | Typing, moving the cursor, checkboxes, cut and paste, with autosave |
 | `security.test.mjs` | The API token, and untrusted text from Todoist |
+| `settings.test.mjs` | The settings page and the dialogs |
 
-When fixing a sync bug, reproduce it there first. The settings and modals are not
-covered; check those by hand in a real vault (see Manual Install below).
+When fixing a sync bug, reproduce it there first. The fakes only know what we
+know about Obsidian, so look at a build in a real vault before releasing it (see
+Manual Install below).
 
 ### Project Structure
 

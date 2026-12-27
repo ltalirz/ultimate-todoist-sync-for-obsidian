@@ -1,5 +1,12 @@
 ## CHANGELOG
 
+### [3.0.1] - 2026-12-27
+
+#### Fixed
+- The settings page was empty below its first heading
+
+---
+
 ### [3.0.0] - 2026-12-27
 
 #### Changed

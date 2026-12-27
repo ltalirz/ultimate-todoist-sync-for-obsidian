@@ -30,7 +30,7 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 	private showConnection(): void {
 		let input: TextComponent;
 		this.heading('Todoist account');
-		this.setting('API token', 'From Todoist: Settings → Integrations → Developer.')
+		this.addSetting('API token', 'From Todoist: Settings → Integrations → Developer.')
 			.addText((text) => {
 				input = text.setPlaceholder('Enter your API token').setValue(this.plugin.settings.todoistAPIToken);
 				input.inputEl.type = 'password';
@@ -57,7 +57,7 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 		this.toggle('syncEnabled', 'Enable sync', 'Master switch.');
 
 		let interval: TextComponent;
-		this.setting('Sync interval', `In seconds, at least ${MIN_INTERVAL}. Edits in Obsidian are also synced shortly after you stop typing.`)
+		this.addSetting('Sync interval', `In seconds, at least ${MIN_INTERVAL}. Edits in Obsidian are also synced shortly after you stop typing.`)
 			.addText((text) => {
 				interval = text.setValue(String(settings.automaticSynchronizationInterval));
 				interval.inputEl.type = 'number';
@@ -73,7 +73,7 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 				new Notice('Sync interval updated.');
 			}));
 
-		this.setting('Default project', 'Where new tasks go. A tag named like a project overrides it.').addDropdown((dropdown) => {
+		this.addSetting('Default project', 'Where new tasks go. A tag named like a project overrides it.').addDropdown((dropdown) => {
 			const { defaultProjectId, defaultProjectName } = settings;
 			dropdown.addOption(defaultProjectId, defaultProjectName);
 			for (const { id, name } of todoist.projects) dropdown.addOption(id, name);
@@ -108,7 +108,7 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 
 	private showExcludedFolders(): void {
 		const { excludedFolders } = this.plugin.settings;
-		const setting = this.setting('Excluded folders', excludedFolders.length === 0 ? 'None.' : '')
+		const setting = this.addSetting('Excluded folders', excludedFolders.length === 0 ? 'None.' : '')
 			.addButton((button) => button.setButtonText('Configure').onClick(() => {
 				new ExcludedFoldersModal(this.app, this.plugin, (folders) => {
 					this.plugin.updateSettings({ excludedFolders: folders });
@@ -123,7 +123,7 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 	private showDevice(): void {
 		const isPrimary = this.plugin.isPrimaryDevice();
 		this.heading('Device');
-		this.setting('Primary device', isPrimary
+		this.addSetting('Primary device', isPrimary
 			? 'This device syncs with Todoist. Others sharing the vault do not.'
 			: 'Another device syncs with Todoist. This one does not.')
 			.addButton((button) => button.setButtonText('Use this device').setDisabled(isPrimary).onClick(() => {
@@ -165,7 +165,7 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 
 	private showStorageDirectory(): void {
 		let input: TextComponent;
-		this.setting('Storage folder', 'Where logs and backups are kept in the vault.')
+		this.addSetting('Storage folder', 'Where logs and backups are kept in the vault.')
 			.addText((text) => {
 				input = text.setValue(this.plugin.settings.storageDirectory);
 			})
@@ -188,12 +188,12 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 		this.containerEl.createEl('h3', { text, cls: 'uts-section-heading' });
 	}
 
-	private setting(name: string, description: string): Setting {
+	private addSetting(name: string, description: string): Setting {
 		return new Setting(this.containerEl).setName(name).setDesc(description);
 	}
 
 	private button(name: string, description: string, label: string, action: () => unknown): Setting {
-		return this.setting(name, description).addButton((button) => button.setButtonText(label).onClick(async () => {
+		return this.addSetting(name, description).addButton((button) => button.setButtonText(label).onClick(async () => {
 			button.setDisabled(true);
 			await action();
 			button.setDisabled(false);
@@ -201,13 +201,13 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 	}
 
 	private toggle(key: KeysOfType<boolean>, name: string, description: string): void {
-		this.setting(name, description).addToggle((toggle) => toggle
+		this.addSetting(name, description).addToggle((toggle) => toggle
 			.setValue(this.plugin.settings[key])
 			.onChange((value) => this.plugin.updateSettings({ [key]: value })));
 	}
 
 	private choice(key: KeysOfType<string>, name: string, description: string, options: Record<string, string>): void {
-		this.setting(name, description).addDropdown((dropdown) => dropdown
+		this.addSetting(name, description).addDropdown((dropdown) => dropdown
 			.addOptions(options)
 			.setValue(this.plugin.settings[key])
 			.onChange((value) => this.plugin.updateSettings({ [key]: value })));

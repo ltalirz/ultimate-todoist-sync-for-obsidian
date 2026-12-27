@@ -25,7 +25,7 @@ export const taskLine = (title, id, { done = false } = {}) =>
 export function createWorld({ notes = {}, settings = {}, mapped = true, todoist = new FakeTodoist() } = {}) {
 	const vault = new FakeVault(notes);
 	const workspace = new FakeWorkspace();
-	const { module: obsidian, notices, triggerDom } = createObsidianModule({ requestUrl: todoist.handle });
+	const { module: obsidian, notices, ui, triggerDom } = createObsidianModule({ requestUrl: todoist.handle });
 
 	const taskFileMapping = {};
 	if (mapped) {
@@ -58,6 +58,8 @@ export function createWorld({ notes = {}, settings = {}, mapped = true, todoist 
 		workspace,
 		todoist,
 		notices,
+		ui,
+		obsidian,
 		note: (path) => vault.contents.get(path),
 		/** Load the plugin and let everything it deferred past startup finish. */
 		async start() {
