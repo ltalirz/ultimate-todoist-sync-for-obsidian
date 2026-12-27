@@ -18,6 +18,7 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 		this.containerEl.createEl('h2', { text: 'Ultimate Todoist Sync Settings', cls: 'uts-settings-title' });
 		this.showConnection();
 		this.showSync();
+		this.showAgents();
 		this.showDevice();
 		this.showTools();
 		this.showBackups();
@@ -118,6 +119,15 @@ export class TodoistSyncSettingTab extends PluginSettingTab {
 		if (excludedFolders.length === 0) return;
 		const list = setting.settingEl.createDiv({ cls: 'uts-excluded-folders-summary' });
 		for (const folder of excludedFolders) list.createDiv({ text: folder, cls: 'uts-excluded-folders-summary-item' });
+	}
+
+	private showAgents(): void {
+		this.heading('VS Code agents');
+		this.addSetting('Agent folder', 'Where agents start on a task: host:/path for an SSH host, or /path on this computer. Can be a folder with several repositories.')
+			.addText((text) => text
+				.setPlaceholder('devbox:/home/me/repos')
+				.setValue(this.plugin.settings.agentWorkspace)
+				.onChange((value) => this.plugin.updateSettings({ agentWorkspace: value.trim() })));
 	}
 
 	private showDevice(): void {

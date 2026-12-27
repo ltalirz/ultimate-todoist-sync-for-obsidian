@@ -12,6 +12,7 @@ const SETTINGS = [
 	'Enable sync', 'Sync interval', 'Default project', 'Full vault sync', 'Excluded folders', 'Link to the Todoist app',
 	'Send changes to Todoist', 'What to send',
 	'Bring changes to the vault', 'What to bring', 'If both sides changed',
+	'Agent folder',
 	'Primary device',
 	'Sync now', 'Keep a log', 'Log',
 	'Storage folder', 'Back up Todoist', 'Back up settings', 'Restore settings', 'Reset settings',
@@ -100,6 +101,12 @@ test('the sync interval has to make sense', async (t) => {
 		await control('Sync interval', 1).click();
 		assert.equal(world.plugin.settings.automaticSynchronizationInterval, expected, value);
 	}
+});
+
+test('the agent folder can be entered', async (t) => {
+	const { world, control } = await openSettings(t);
+	await control('Agent folder').choose(' devbox:/home/me/repos ');
+	assert.equal(world.plugin.settings.agentWorkspace, 'devbox:/home/me/repos');
 });
 
 test('connecting with a new token starts the sync', async (t) => {

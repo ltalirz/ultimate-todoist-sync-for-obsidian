@@ -42,6 +42,8 @@ export interface PluginSettings {
 	storageDirectory: string;
 	primaryDeviceId: string;
 	excludedFolders: string[];
+	/** Where VS Code agents work: `host:/path`, `/path` or a URI. */
+	agentWorkspace: string;
 	schemaVersion: number;
 }
 
@@ -66,6 +68,7 @@ export function defaultSettings(): PluginSettings {
 		storageDirectory: 'ultimate-todoist-sync',
 		primaryDeviceId: '',
 		excludedFolders: [],
+		agentWorkspace: '',
 		schemaVersion: SCHEMA_VERSION,
 	};
 }

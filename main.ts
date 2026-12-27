@@ -1,5 +1,6 @@
-import { type Editor, MarkdownView, Notice, Plugin, TFile } from 'obsidian';
+import { type Editor, MarkdownView, Notice, Platform, Plugin, TFile } from 'obsidian';
 
+import { agentLink, agentPrompt, workspaceUri } from './src/agents/vscode';
 import { TodoistClient } from './src/api/todoist';
 import type { PluginSettings } from './src/settings/schema';
 import { SettingsStore } from './src/settings/store';
@@ -52,6 +53,14 @@ export default class UltimateTodoistSync extends Plugin implements SyncHost {
 		this.deviceId = await getDeviceId(adapter, pluginDir);
 		this.statusBar = this.addStatusBarItem();
 		this.addSettingTab(new TodoistSyncSettingTab(this.app, this));
+		// Needs neither Todoist nor to be the device that syncs.
+		if (Platform.isDesktopApp) {
+			this.addCommand({
+				id: 'open-task-in-vscode-agents',
+				name: 'Open task in VS Code agents',
+				editorCallback: (editor: Editor) => this.openInAgents(editor),
+			});
+		}
 
 		if (!this.settings.todoistAPIToken) {
 			new Notice('Todoist Sync: please enter your API token in the settings.');
@@ -125,6 +134,20 @@ export default class UltimateTodoistSync extends Plugin implements SyncHost {
 				if (file) new DefaultProjectModal(this.app, this, file.path).open();
 			},
 		});
+	}
+
+	private openInAgents(editor: Editor): void {
+		const workspace = workspaceUri(this.settings.agentWorkspace);
+		if (!workspace) {
+			new Notice('Todoist Sync: please enter the agent folder in the settings, such as devbox:/home/me/repos.');
+			return;
+		}
+		const prompt = agentPrompt(editor.getValue().split('\n'), editor.getCursor().line);
+		if (!prompt) {
+			new Notice('Todoist Sync: there is no task at the cursor.');
+			return;
+		}
+		window.open(agentLink(prompt, workspace));
 	}
 
 	restartTimer(): void {

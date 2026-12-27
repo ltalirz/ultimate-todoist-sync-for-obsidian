@@ -72,10 +72,13 @@ Don't click `Update` for this plugin within Obsidian: that would install the ori
 7. **Excluded folders**
    Notes in these folders are not synced. Template folders, hidden folders, and plugin storage are excluded automatically.
 
-8. **Primary device**
+8. **Agent folder**
+   Where [VS Code agents](#hand-a-task-to-an-agent-in-vs-code) start on a task.
+
+9. **Primary device**
    If you open the vault on several devices, only this one syncs with Todoist.
 
-9. **Backups**
+10. **Backups**
    Settings and changed notes are backed up to the storage folder in your vault. The API token is left out.
 
 
@@ -110,6 +113,45 @@ The default project in the setting applies to all files. You can set a separate 
 
 You can see the current file's default project in the status bar at the bottom right corner.
 <img src="/attachment/statusBar.png" width="500">
+
+### Hand a task to an agent in VS Code
+
+Put the cursor on a task and run `Open task in VS Code agents`. This opens VS Code's
+[Agents window](https://code.visualstudio.com/docs/agents/run/agents-window) with a draft made of the task, everything
+indented below it, its tags, and a link to it in Todoist. Nothing runs until you send
+it. The task does not need to be in Todoist. If VS Code already has an unsent draft, it keeps that one instead.
+
+```markdown
+- [ ] Fix flaky login test #my-repo #todoist
+    - Goal: no more `sleep` in the login tests
+    - Done when: they pass 20 times in a row
+```
+
+Set the `Agent folder` in the settings first:
+
+| Where | Example |
+| --- | --- |
+| SSH host, as in your `~/.ssh/config` | `devbox:/home/me/repos` |
+| This computer | `/Users/me/repos` |
+| Any other VS Code folder URI | `vscode-remote://tunnel+box/home/me/repos` |
+
+This can be the parent folder of several repositories, so that the agent finds out itself which
+ones a task concerns. Help it with an `AGENTS.md` in that folder:
+
+```markdown
+# Repositories
+- my-api: Python backend, database migrations
+- my-web: React frontend
+
+# For every task
+1. Work out which repositories it concerns, and say which and why. Ask if it is unclear.
+2. Read their own AGENTS.md or README.
+3. Create a git worktree and branch in each one you change. Leave the main checkout alone.
+4. Open one pull request per repository, with the Todoist link.
+```
+
+Check the draft before sending it if others can edit the task or comment on it: the agent
+takes all of it as instructions.
 
 
 ## Development
@@ -174,6 +216,7 @@ network or Obsidian install is needed:
 | `editing.test.mjs` | Typing, moving the cursor, checkboxes, cut and paste, with autosave |
 | `security.test.mjs` | The API token, and untrusted text from Todoist |
 | `settings.test.mjs` | The settings page and the dialogs |
+| `agents.test.mjs` | Opening a task in VS Code |
 
 When fixing a sync bug, reproduce it there first. The fakes only know what we
 know about Obsidian, so look at a build in a real vault before releasing it (see
@@ -187,6 +230,7 @@ src/
 ├── sync/engine.ts   # The sync: one pass over the vault at a time
 ├── sync/merge.ts    # Which way a difference is resolved
 ├── api/todoist.ts   # Todoist API v1 client
+├── agents/          # Handing a task to VS Code
 ├── data/            # Reading and changing task lines
 ├── vault/           # Reading and writing notes, through the editor if open
 ├── settings/        # data.json and the settings tab

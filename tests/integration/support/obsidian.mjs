@@ -269,6 +269,7 @@ export function createObsidianModule({ requestUrl }) {
 			TAbstractFile,
 			MarkdownView,
 			...ui.classes,
+			Platform: { isDesktopApp: true },
 			requestUrl,
 		},
 		notices,

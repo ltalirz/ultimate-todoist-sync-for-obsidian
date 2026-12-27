@@ -7,7 +7,7 @@
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
 		"build-without-tsc": "node esbuild.config.mjs production",
-		"pretest": "esbuild src/vault/editorContentDiff.ts src/sync/merge.ts src/settings/schema.ts src/data/taskContent.ts src/data/taskLine.ts src/data/untrustedText.ts src/storage/redactCredentials.ts --bundle --format=esm --outbase=src --outdir=tests/.build --out-extension:.js=.mjs && esbuild main.ts --bundle --platform=node --format=cjs --external:obsidian --outfile=tests/.build/plugin.cjs --log-level=warning",
+		"pretest": "esbuild src/agents/vscode.ts src/vault/editorContentDiff.ts src/sync/merge.ts src/settings/schema.ts src/data/taskContent.ts src/data/taskLine.ts src/data/untrustedText.ts src/storage/redactCredentials.ts --bundle --format=esm --outbase=src --outdir=tests/.build --out-extension:.js=.mjs && esbuild main.ts --bundle --platform=node --format=cjs --external:obsidian --outfile=tests/.build/plugin.cjs --log-level=warning",
 		"test": "node --test tests/unit/ tests/integration/",
 		"version": "node version-bump.mjs && git add manifest.json versions.json"
 	},

@@ -1,5 +1,12 @@
 ## CHANGELOG
 
+### [Unreleased]
+
+#### Added
+- Command `Open task in VS Code agents`: opens the task at the cursor, with what is indented below it, as a draft in VS Code's Agents window, also on an SSH host
+
+---
+
 ### [3.0.1] - 2026-12-27
 
 #### Fixed
