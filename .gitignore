@@ -37,7 +37,6 @@ data.json
 !/tests/unit/
 !/tests/integration/
 tests/.build/
-AGENTS.md
 device-id
 /.stfolder/
 # pixi environments
