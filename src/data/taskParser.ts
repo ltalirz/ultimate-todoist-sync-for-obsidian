@@ -1,5 +1,6 @@
 import { App} from 'obsidian';
 import { stripTaskContent } from './taskContent';
+import { showsTodoistText } from './untrustedText';
 import UltimateTodoistSyncForObsidian from "../../main";
 
 
@@ -358,8 +359,9 @@ export class TaskParser   {
         //this.plugin.debugLog(todoistTask.content)
 
         //content 是否修改
-        const contentModified = (lineTaskContent === todoistTaskContent)
-        return(contentModified)  
+        // Text from Todoist is made safe before it is written to a note. That is not
+        // an edit, and must not be pushed back over the original.
+        return showsTodoistText(lineTaskContent, todoistTaskContent)
     }
   
   

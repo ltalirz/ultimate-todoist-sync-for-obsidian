@@ -187,6 +187,8 @@ verify by hand in Obsidian:
 | --- | --- |
 | `src/vault/editorContentDiff.ts` | The line-range edit used to write into an open editor. A wrong range corrupts the user's note, so this is checked against a fake editor that rejects out-of-range positions, over hand-written cases plus 20k randomised document pairs. |
 | `src/sync/vanishedTaskAction.ts` | What to do about a task missing from the Sync API response — completed in Todoist, deleted, or not yet synced. Getting it wrong either disables a live task or keeps pushing to a deleted one. |
+| `src/data/untrustedText.ts` | Making Todoist text safe to write into a note, where other plugins may execute it. Anyone in a shared project can edit that text. |
+| `src/storage/redactCredentials.ts` | Keeping the API token out of backups, which sit in an ordinary vault folder. |
 
 The integration tests run the whole bundled plugin against an in-memory vault and a
 fake Todoist (`tests/integration/support/`), so no account, network or Obsidian

@@ -1,3 +1,4 @@
+import { containsCredentials, redactCredentials } from '../storage/redactCredentials';
 import { App, Notice } from 'obsidian';
 
 import { DEFAULT_SETTINGS, TaskIssueEntry } from './settings';
@@ -570,7 +571,8 @@ export class SettingsBackup {
 				&& file.name.startsWith('settings-')
 				&& file.name.endsWith('.json')
 			)
-			.sort((a, b) => b.stat.mtime - a.stat.mtime);
+			// By the timestamp in the name: cleaning a backup changes its mtime.
+			.sort((a, b) => b.name.localeCompare(a.name));
 
 		return files.map(file => file.path);
 	}
@@ -611,16 +613,15 @@ export class SettingsBackup {
 					console.warn('[SettingsBackup] No settings data to backup');
 					return false;
 				}
-				try {
-					JSON.parse(data);
-				} catch {
+				const redacted = redactCredentials(data);
+				if (redacted === undefined) {
 					console.error('[SettingsBackup] Settings file contains invalid JSON, skipping backup');
 					return false;
 				}
 				const now = new Date();
 				const timestamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
 				const backupPath = `${this.getBackupDir()}/settings-${timestamp}.json`;
-				await adapter.write(backupPath, data);
+				await adapter.write(backupPath, redacted);
 				this.plugin.debugLog('[SettingsBackup] Backup created:', backupPath);
 				await this.cleanOldBackups();
 				return true;
@@ -645,8 +646,9 @@ export class SettingsBackup {
 					console.error('[SettingsBackup] Failed to read backup file');
 					return false;
 				}
+				let restored: string;
 				try {
-					JSON.parse(data);
+					restored = await this.withCurrentToken(JSON.parse(data));
 				} catch {
 					console.error('[SettingsBackup] Backup contains invalid JSON, cannot restore');
 					new Notice('Backup file is corrupted, cannot restore');
@@ -654,8 +656,8 @@ export class SettingsBackup {
 				}
 				const settingsPath = StoragePathManager.settingsFilePath(this.plugin.manifest.dir);
 				const tempPath = StoragePathManager.settingsTempFilePath(this.plugin.manifest.dir);
-				await adapter.write(tempPath, data);
-				await adapter.write(settingsPath, data);
+				await adapter.write(tempPath, restored);
+				await adapter.write(settingsPath, restored);
 				await adapter.remove(tempPath).catch(() => {});
 				this.plugin.debugLog('[SettingsBackup] Settings restored from:', latestBackup);
 				new Notice('Settings restored from backup');
@@ -666,6 +668,49 @@ export class SettingsBackup {
 				return false;
 			}
 		});
+	}
+
+	/** Backups carry no token, so a restore keeps the one in use. */
+	private async withCurrentToken(backup: Record<string, unknown>): Promise<string> {
+		let token = this.plugin.settings?.todoistAPIToken;
+		if (!token) {
+			// Restoring during startup, because data.json is damaged: the token can
+			// usually still be read out of it.
+			const settingsPath = StoragePathManager.settingsFilePath(this.plugin.manifest.dir);
+			const current = await this.app.vault.adapter.read(settingsPath).catch(() => '');
+			token = current.match(/"todoistAPIToken"\s*:\s*"(\w+)"/)?.[1] ?? '';
+		}
+		return JSON.stringify({ ...backup, ...(token ? { todoistAPIToken: token } : {}) }, null, 2);
+	}
+
+	/**
+	 * Earlier versions copied the token into every backup. Remove it from the ones
+	 * still around, in the vault folder and in the hidden one used before it.
+	 */
+	async removeCredentialsFromBackups(): Promise<number> {
+		const adapter = this.app.vault.adapter;
+		const dirs = this.getBackupDirsToSearch().flatMap((dir) => [dir, dir.replace(/settings$/, 'todoist')]);
+		let cleaned = 0;
+		for (const dir of dirs) {
+			if (!await adapter.exists(dir)) continue;
+			for (const path of (await adapter.list(dir)).files) {
+				if (!/\.(json|tmp)$/.test(path)) continue;
+				try {
+					const data = await adapter.read(path);
+					if (!containsCredentials(data)) continue;
+					const redacted = redactCredentials(data);
+					if (redacted === undefined) {
+						console.warn('[SettingsBackup] Unreadable backup may contain your API token, please delete it:', path);
+						continue;
+					}
+					await adapter.write(path, redacted);
+					cleaned++;
+				} catch (error) {
+					console.error(`[SettingsBackup] Could not clean ${path}:`, error);
+				}
+			}
+		}
+		return cleaned;
 	}
 
 	async getLatestBackup(): Promise<string | null> {
@@ -697,16 +742,17 @@ export class SettingsBackup {
 				}
 				const data = await adapter.read(backupPath);
 				if (!data) return false;
+				let restored: string;
 				try {
-					JSON.parse(data);
+					restored = await this.withCurrentToken(JSON.parse(data));
 				} catch {
 					new Notice('Backup file is corrupted');
 					return false;
 				}
 				const settingsPath = StoragePathManager.settingsFilePath(this.plugin.manifest.dir);
 				const tempPath = StoragePathManager.settingsTempFilePath(this.plugin.manifest.dir);
-				await adapter.write(tempPath, data);
-				await adapter.write(settingsPath, data);
+				await adapter.write(tempPath, restored);
+				await adapter.write(settingsPath, restored);
 				await adapter.remove(tempPath).catch(() => {});
 				this.plugin.debugLog('[SettingsBackup] Settings restored from specific backup:', backupPath);
 				new Notice('Settings restored from backup');

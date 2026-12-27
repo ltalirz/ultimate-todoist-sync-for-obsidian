@@ -10,6 +10,7 @@
  * 4. generateReport() - 生成 Markdown 格式的检查报告
  */
 
+import { toSafeLine } from './untrustedText';
 import { App } from 'obsidian';
 import UltimateTodoistSyncForObsidian from '../../main';
 
@@ -1040,7 +1041,7 @@ Generated: ${new Date().toLocaleString()}
                 for (let i = 0; i < issues.length; i++) {
                     const issue = issues[i];
                     // 截取任务内容
-                    const taskContent = escapePipe(issue.taskContent?.substring(0, 30) || issue.obsidianContent?.substring(0, 30) || '-');
+                    const taskContent = escapePipe(toSafeLine(issue.taskContent || issue.obsidianContent || '').substring(0, 30) || '-');
                     // 生成 Obsidian wiki link，显示文件名但链接到完整路径
                     const fileBaseName = issue.filePath ? (issue.filePath.split('/').pop()?.replace(/\.md$/, '') || issue.filePath) : null;
                     const filePath = issue.filePath
@@ -1074,10 +1075,10 @@ Generated: ${new Date().toLocaleString()}
                         const issue = issues[i];
                         markdown += `**Task \`${issue.taskId}\`:**\n`;
                         if (issue.obsidianContent) {
-                            markdown += `- **Vault:** ${issue.obsidianContent}\n`;
+                            markdown += `- **Vault:** ${toSafeLine(issue.obsidianContent)}\n`;
                         }
                         if (issue.todoistContent) {
-                            markdown += `- **Todoist:** ${issue.todoistContent}\n`;
+                            markdown += `- **Todoist:** ${toSafeLine(issue.todoistContent)}\n`;
                         }
                         markdown += '\n';
                     }

@@ -110,6 +110,11 @@ export default class UltimateTodoistSyncForObsidian extends Plugin {
 	private async start(): Promise<void> {
 		await this.initializePlugin();
 		await this.startSyncing();
+
+		const cleaned = await this.settingsBackup?.removeCredentialsFromBackups() ?? 0;
+		if (cleaned > 0) {
+			new Notice(`Removed your Todoist API token from ${cleaned} old backup file(s). If this vault is shared or in Git, issue a new token in Todoist.`, 0);
+		}
 	}
 
 	/** Hook up events, commands and the timer, then run the first sync. */

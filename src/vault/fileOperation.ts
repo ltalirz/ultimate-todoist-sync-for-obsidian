@@ -1,3 +1,4 @@
+import { toSafeLine } from '../data/untrustedText';
 import { App, Editor, MarkdownView, TFile } from 'obsidian';
 import UltimateTodoistSyncForObsidian from "../../main";
 import { computeLineRangeEdit } from './editorContentDiff';
@@ -393,147 +394,9 @@ export class FileOperation   {
     }
 
 
-    // sync updated task content  to file
-    async syncUpdatedTaskContentToTheFile(evt:any) {
-        const taskId = evt.object_id
-        // 获取任务文件路径
-        const taskMapping = this.plugin.cacheOperation!.getTaskFileMapping(taskId)
-        if (!taskMapping) {
-            console.error(`Task ${taskId} not found in taskFileMapping`);
-            return;
-        }
-        const filepath = taskMapping.filePath
-    
-        // 获取文件对象并更新内容
-        const content = await this.readLiveFileContent(filepath)
-    
-        const lines = content.split('\n')
-        let modified = false
-    
-        for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]
-        if (line.includes(taskId) && this.plugin.taskParser!.hasTodoistTag(line)) {
-            const oldTaskContent = this.plugin.taskParser!.getTaskContentFromLineText(line)
-            const newTaskContent = evt.extra_data.content
-
-            lines[i] = line.replace(oldTaskContent, newTaskContent)
-            modified = true
-            break
-        }
-        }
-    
-        if (modified) {
-        const newContent = lines.join('\n')
-        //this.plugin.debugLog(newContent)
-        await this.plugin.backupOperation?.backupFile(filepath);
-        await this.writeLiveFileContent(filepath, newContent)
-        this.plugin.logOperation?.log('FILE_TASK_CONTENT_SYNCED', `Synced task content from Todoist: ${taskId}`, filepath, taskId, this.plugin.isSyncingFromTodoist ? 'todoist→obsidian' : 'obsidian→todoist');
-        }
-        
-    }
-
-    // sync updated task due date  to the file
-    async syncUpdatedTaskDueDateToTheFile(evt:any) {
-        const taskId = evt.object_id
-        // 获取任务文件路径
-        const taskMapping = this.plugin.cacheOperation!.getTaskFileMapping(taskId)
-        if (!taskMapping) {
-            console.error(`Task ${taskId} not found in taskFileMapping`);
-            return;
-        }
-        const filepath = taskMapping.filePath
-    
-        // 获取文件对象并更新内容
-        const content = await this.readLiveFileContent(filepath)
-    
-        const lines = content.split('\n')
-        let modified = false
-    
-        for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]
-        if (line.includes(taskId) && this.plugin.taskParser!.hasTodoistTag(line)) {
-            const oldTaskDueDate = this.plugin.taskParser!.getDueDateFromLineText(line) || ""
-            const newTaskDueDate = this.plugin.taskParser!.ISOStringToLocalDateString(evt.extra_data.due_date) || ""
-            
-            //this.plugin.debugLog(`${taskId} duedate is updated`)
-            this.plugin.debugLog(oldTaskDueDate)
-            this.plugin.debugLog(newTaskDueDate)
-            if(oldTaskDueDate === ""){
-                //this.plugin.debugLog(this.plugin.taskParser!.insertDueDateBeforeTodoist(line,newTaskDueDate))
-                lines[i] = this.plugin.taskParser!.insertDueDateBeforeTodoist(line,newTaskDueDate)
-                modified = true
-
-            }
-            else if(newTaskDueDate === ""){
-                //remove 日期from text
-                const regexRemoveDate = /(🗓️|📅|📆|🗓)\s?\d{4}-\d{2}-\d{2}/; //匹配日期🗓️2023-03-07"
-                lines[i] = line.replace(regexRemoveDate,"")
-                modified = true
-            }
-            else{
-
-                lines[i] = line.replace(oldTaskDueDate, newTaskDueDate)
-                modified = true
-            }
-            break
-        }
-        }
-    
-        if (modified) {
-        const newContent = lines.join('\n')
-        //this.plugin.debugLog(newContent)
-        await this.plugin.backupOperation?.backupFile(filepath);
-        await this.writeLiveFileContent(filepath, newContent)
-        this.plugin.logOperation?.log('FILE_TASK_DUEDATE_SYNCED', `Synced task due date from Todoist: ${taskId}`, filepath, taskId, this.plugin.isSyncingFromTodoist ? 'todoist→obsidian' : 'obsidian→todoist');
-        }
-        
-    }
-
-
-    // sync new task note to file
-    async syncAddedTaskNoteToTheFile(evt:any) {
-
-
-        const taskId = evt.parent_item_id
-        const note = evt.extra_data.content
-        const datetime = this.plugin.taskParser!.ISOStringToLocalDatetimeString(evt.event_date)
-        // 获取任务文件路径
-        const taskMapping = this.plugin.cacheOperation!.getTaskFileMapping(taskId)
-        if (!taskMapping) {
-            console.error(`Task ${taskId} not found in taskFileMapping`);
-            return;
-        }
-        const filepath = taskMapping.filePath
-    
-        // 获取文件对象并更新内容
-        const content = await this.readLiveFileContent(filepath)
-    
-        const lines = content.split('\n')
-        let modified = false
-    
-        for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]
-        if (line.includes(taskId) && this.plugin.taskParser!.hasTodoistTag(line)) {
-            const indent = '\t'.repeat(line.length - line.trimStart().length + 1);
-            const noteLine = `${indent}- ${datetime} ${note}`;
-            lines.splice(i + 1, 0, noteLine);
-            modified = true
-            break
-        }
-        }
-    
-        if (modified) {
-        const newContent = lines.join('\n')
-        //this.plugin.debugLog(newContent)
-        await this.plugin.backupOperation?.backupFile(filepath);
-        await this.writeLiveFileContent(filepath, newContent)
-        this.plugin.logOperation?.log('FILE_TASK_NOTE_ADDED', `Synced task note from Todoist: ${taskId}`, filepath, taskId, this.plugin.isSyncingFromTodoist ? 'todoist→obsidian' : 'obsidian→todoist');
-        }
-        
-    }
-
-
-    async syncTaskContentToFile(taskId: string, newContent: string): Promise<boolean> {
+    async syncTaskContentToFile(taskId: string, todoistContent: string): Promise<boolean> {
+        const newContent = toSafeLine(todoistContent);
+        if (!newContent) return false;
         const taskMapping = this.plugin.cacheOperation!.getTaskFileMapping(taskId);
         if (!taskMapping) return false;
         const filepath = taskMapping.filePath;
@@ -547,7 +410,8 @@ export class FileOperation   {
             if (line.includes(taskId) && this.plugin.taskParser!.hasTodoistTag(line)) {
                 const oldContent = this.plugin.taskParser!.getTaskContentFromLineText(line);
                 if (oldContent && oldContent !== newContent) {
-                    lines[i] = line.replace(oldContent, newContent);
+                    // A function, so that `$&` and the like in the text stay literal.
+                    lines[i] = line.replace(oldContent, () => newContent);
                     modified = true;
                 }
                 break;
@@ -607,7 +471,7 @@ export class FileOperation   {
     private normalizeLabelsForSync(labels: string[] | undefined): string[] {
         if (!labels || labels.length === 0) return [];
         const normalized = labels
-            .map(label => (label || '').trim().replace(/^#/, ''))
+            .map(label => toSafeLine(label || '').replace(/^#/, ''))
             .filter(label => label.length > 0);
         return Array.from(new Set(normalized));
     }
@@ -705,7 +569,8 @@ export class FileOperation   {
         return modified;
     }
 
-    async syncTaskNoteToFile(taskId: string, noteContent: string, noteDate: string): Promise<boolean> {
+    async syncTaskNoteToFile(taskId: string, todoistNote: string, noteDate: string): Promise<boolean> {
+        const noteContent = toSafeLine(todoistNote);
         const taskMapping = this.plugin.cacheOperation!.getTaskFileMapping(taskId);
         if (!taskMapping) return false;
         const filepath = taskMapping.filePath;

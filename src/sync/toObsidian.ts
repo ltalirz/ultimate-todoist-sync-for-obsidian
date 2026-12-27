@@ -1,6 +1,8 @@
 import UltimateTodoistSyncForObsidian from "../../main";
 import { App, Notice } from 'obsidian';
 import { StoragePathManager } from '../storage/pathManager';
+import { redactCredentials } from '../storage/redactCredentials';
+import { showsTodoistText } from '../data/untrustedText';
 import { needsCompletionLookup, resolveVanishedTask, VanishedTaskAction } from './vanishedTaskAction';
 
 export class TodoistToObsidianSync {
@@ -266,7 +268,7 @@ export class TodoistToObsidianSync {
         }
 
         const obsidianContent = this.plugin.taskParser!.getTaskContentFromLineText(taskLine);
-        if (obsidianContent && task.content && obsidianContent !== task.content) {
+        if (obsidianContent && task.content && !showsTodoistText(obsidianContent, task.content)) {
             await this.plugin.fileOperation!.syncTaskContentToFile(taskId, task.content);
             this.plugin.logOperation?.log('FILE_TASK_CONTENT_SYNCED', `Synced content: ${taskId}`, mapping.filePath, taskId, 'todoist→obsidian');
         }
@@ -368,7 +370,7 @@ export class TodoistToObsidianSync {
                 await adapter.mkdir(backupFolder);
             }
 
-            const jsonContent = JSON.stringify(resources, null, 2);
+            const jsonContent = redactCredentials(JSON.stringify(resources))!;
             
             await adapter.write(tempPath, jsonContent);
             const tempExists = await adapter.exists(tempPath);

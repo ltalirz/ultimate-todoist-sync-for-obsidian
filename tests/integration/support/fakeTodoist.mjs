@@ -93,6 +93,8 @@ export class FakeTodoist {
 			projects: full ? [{ id: PROJECT_ID, name: 'Inbox', is_deleted: false }] : [],
 			sections: [],
 			labels: [],
+			// The real service sends the caller's own token back, too.
+			user: { id: '1', token: 'fake-token', websocket_url: 'wss://ws.test/?token=fake-token' },
 			notes: [],
 		};
 	}

@@ -42,6 +42,7 @@
  * ==========================================================================================
  */
 
+import { showsTodoistText } from './untrustedText';
 import { App, Notice, TFile} from 'obsidian';
 import UltimateTodoistSyncForObsidian from "../../main";
 import { TaskConflict } from '../ui/modals';
@@ -1649,7 +1650,7 @@ export class CacheOperation   {
                         const todoistIsCompleted = !!(task as any).checked;
                         const obsidianIsCompleted = taskInfo.isCompleted;
                         
-                        const contentConflict = obsidianContent.trim() !== todoistContent.trim();
+                        const contentConflict = !showsTodoistText(obsidianContent, todoistContent);
                         const statusConflict = obsidianIsCompleted !== todoistIsCompleted;
                         
                         if (contentConflict || statusConflict) {
