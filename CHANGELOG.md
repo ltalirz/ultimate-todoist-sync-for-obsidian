@@ -1,6 +1,6 @@
 ## CHANGELOG
 
-### Unreleased
+### [3.0.0] - 2026-12-27
 
 #### Changed
 - One sync engine replaces the separate directions. It remembers what each side looked like, so only real edits are sent, and Todoist wins if both sides changed (configurable)
